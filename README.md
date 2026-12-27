@@ -3,6 +3,10 @@
 - **SPI NOR Flash (N25Q128A):** Đã thiết kế RTL, mô phỏng và triển khai thực tế trên kit Arty A7-35T (đọc JEDEC ID, status/flags, đọc, xóa sector và ghi byte; mặc định khóa ghi/xóa ở mức tham số tổng hợp `WRITE_ENABLE = 0` để đảm bảo an toàn cho vùng cấu hình FPGA).
 - **EEPROM (SPI):** Đã hoàn thiện thiết kế **RTL** (`eeprom_controller.v`) và **kiểm thử trên mô phỏng** (`eeprom_model.v`, `tb_eeprom_controller.v`). Phần này chưa triển khai trên mạch thật do hạn chế về phần cứng.
 
+## Video mô phỏng & báo cáo
+- **Video mô phỏng sản phẩm:** [ttcs2 - Google Drive](https://drive.google.com/drive/folders/1ehtcc_1f8MOX5LrOf1MwGkvijsPEy5QL)
+- **Báo cáo đồ án (PDF):** [`latex_bao_cao_spi_flash/baocao_SPI_Flash_EEPROM__2_.pdf`](latex_bao_cao_spi_flash/baocao_SPI_Flash_EEPROM__2_.pdf)
+
 ## Thông số kỹ thuật chính
 
 | Thành phần | Giá trị |
