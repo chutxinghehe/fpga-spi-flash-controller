@@ -32,6 +32,7 @@ Thực tập cơ sở 2: thiết kế **bộ điều khiển SPI NOR Flash** vi�
 │   ├── sim/                        # Mô hình bộ nhớ & testbench mô phỏng
 │   ├── constraints/                # File ràng buộc chân (XDC)
 │   └── thuTapCoSo2.xpr             # File project Vivado
+├── images/                         # Tổng hợp hình ảnh thực nghiệm & mô phỏng
 ├── .gitignore
 └── README.md
 ```
@@ -58,30 +59,7 @@ Thực tập cơ sở 2: thiết kế **bộ điều khiển SPI NOR Flash** vi�
 | `RGB LED` | Blue: Ready · Yellow: Busy · Green: Success · Red: Error |
 
 ## Hình ảnh dự án
-
-### 1. Thực nghiệm trên board Arty A7-35T (SPI NOR Flash)
-
-| Khởi tạo & đọc JEDEC ID | Ghi dữ liệu (`WRITE`) | Đọc lại & xóa sector (`READ` / `ERASE`) |
-|---|---|---|
-| ![Khởi tạo trên phần cứng](latex_bao_cao_spi_flash/figures/hw_unlocked_init.jpg) | ![Ghi dữ liệu trên phần cứng](latex_bao_cao_spi_flash/figures/hw_unlocked_write.jpg) | ![Đọc và xóa trên phần cứng](latex_bao_cao_spi_flash/figures/hw_unlocked_read_erase.jpg) |
-
-### 2. Tổng hợp & triển khai trên Vivado
-
-![Sơ đồ RTL](latex_bao_cao_spi_flash/figures/vivado_rtl_schematic.png)
-
-| Tài nguyên sử dụng (Utilization) | Phân tích định thời (Timing) |
-|---|---|
-| ![Utilization](latex_bao_cao_spi_flash/figures/vivado_utilization.png) | ![Timing](latex_bao_cao_spi_flash/figures/vivado_timing.png) |
-
-### 3. Kết quả mô phỏng SPI NOR Flash & EEPROM (Vivado XSim)
-
-| Mô phỏng đọc/ghi SPI Flash | Log khởi động qua UART |
-|---|---|
-| ![Mô phỏng Flash Controller](latex_bao_cao_spi_flash/figures/xsim_tb_flash_controller_rw.png) | ![Log UART khởi động](latex_bao_cao_spi_flash/figures/uart_locked_startup.png) |
-
-| Waveform EEPROM Controller | Kiểm tra các testcase EEPROM |
-|---|---|
-| ![Waveform EEPROM](latex_bao_cao_spi_flash/figures/xsim_tb_eeprom_controller.png) | ![Kiểm tra EEPROM](latex_bao_cao_spi_flash/figures/xsim_tb_eeprom_controller_checks.png) |
+- Bộ hình ảnh thực nghiệm trên board, tổng hợp Vivado và kết quả mô phỏng được lưu riêng tại: [`images/`](images/)
 
 ## Video mô phỏng & báo cáo
 - **Video mô phỏng sản phẩm:** [ttcs2 - Google Drive](https://drive.google.com/drive/folders/1ehtcc_1f8MOX5LrOf1MwGkvijsPEy5QL)
