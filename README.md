@@ -1,6 +1,6 @@
 # Bộ điều khiển SPI NOR Flash & EEPROM bằng Verilog (Arty A7-35T)
 
-Đồ án cá nhân Thực tập cơ sở 2: thiết kế **bộ điều khiển SPI NOR Flash** viết hoàn toàn bằng **Verilog thuần RTL** (không sử dụng CPU, firmware hay IP giao tiếp) và đã triển khai, kiểm thử thực tế trên kit **Digilent Arty A7-35T** (`xc7a35ticsg324-1L`).
+Thực tập cơ sở 2: thiết kế **bộ điều khiển SPI NOR Flash** viết hoàn toàn bằng **Verilog thuần RTL** (không sử dụng CPU, firmware hay IP giao tiếp) và đã triển khai, kiểm thử thực tế trên kit **Digilent Arty A7-35T** (`xc7a35ticsg324-1L`).
 
 > **Trạng thái triển khai:**
 > - **SPI NOR Flash (N25Q128A):** Đã thiết kế RTL, mô phỏng và triển khai thực tế trên kit Arty A7-35T (đọc JEDEC ID, status/flags, đọc, xóa sector và ghi byte; mặc định khóa ghi/xóa ở mức tham số tổng hợp `WRITE_ENABLE = 0` để đảm bảo an toàn cho vùng cấu hình FPGA).
