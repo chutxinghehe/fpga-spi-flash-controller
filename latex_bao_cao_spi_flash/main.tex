@@ -1,0 +1,189 @@
+% !TEX program = xelatex
+% ============================================================================
+% Bao cao cuoi ky - Mon hoc: Thuc tap co so 2
+% De tai: SPI ghi/doc Flash/EEPROM ngoai
+% Bo dieu khien SPI NOR Flash N25Q128A bang Verilog RTL thuan tren Arty A7-35T
+% Bien dich: XeLaTeX (chay 2 lan de cap nhat muc luc / tham chieu)
+%   xelatex main.tex ; xelatex main.tex
+% ============================================================================
+\documentclass[12pt,a4paper]{report}
+
+% ---------- Font & ngon ngu ----------
+\usepackage{fontspec}
+\setmainfont{TeX Gyre Termes}
+\setsansfont{TeX Gyre Heros}
+\setmonofont{Inconsolata}[Scale=0.9]
+\usepackage[vietnamese]{babel}
+
+% ---------- Kho giay ----------
+\usepackage[left=30mm,right=20mm,top=25mm,bottom=25mm,headheight=15pt]{geometry}
+\usepackage{setspace}
+\setstretch{1.15}
+
+% ---------- Goi chuc nang ----------
+\usepackage[table]{xcolor}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{float}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{fancyhdr}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,shapes.geometric}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=black,urlcolor=black,
+  pdftitle={SPI ghi/doc Flash/EEPROM ngoai},pdfauthor={Khuong Xuan Tuan}]{hyperref}
+
+% ---------- Mau (den trang chuyen nghiep) ----------
+\definecolor{Accent}{HTML}{1A1A1A}
+\definecolor{SoftBlue}{HTML}{F2F2F2}
+\definecolor{SoftTeal}{HTML}{ECECEC}
+\definecolor{SoftAmber}{HTML}{F7F7F7}
+\definecolor{CodeBg}{HTML}{F7F7F7}
+\definecolor{CodeCmt}{HTML}{555555}
+\definecolor{CodeKw}{HTML}{000000}
+\definecolor{MissBg}{HTML}{F5F5F5}
+\definecolor{MissLine}{HTML}{333333}
+
+% ---------- Ten muc tieng Viet ----------
+\addto\captionsvietnamese{%
+  \renewcommand{\contentsname}{MỤC LỤC}%
+  \renewcommand{\listfigurename}{DANH MỤC HÌNH VẼ}%
+  \renewcommand{\listtablename}{DANH MỤC BẢNG BIỂU}%
+  \renewcommand{\bibname}{TÀI LIỆU THAM KHẢO}%
+  \renewcommand{\lstlistingname}{Mã nguồn}%
+  \renewcommand{\figurename}{Hình}%
+  \renewcommand{\tablename}{Bảng}%
+  \renewcommand{\chaptername}{Chương}%
+  \renewcommand{\appendixname}{Phụ lục}%
+}
+\renewcommand{\contentsname}{MỤC LỤC}
+\renewcommand{\listfigurename}{DANH MỤC HÌNH VẼ}
+\renewcommand{\listtablename}{DANH MỤC BẢNG BIỂU}
+\renewcommand{\bibname}{TÀI LIỆU THAM KHẢO}
+\renewcommand{\lstlistingname}{Mã nguồn}
+\renewcommand{\figurename}{Hình}
+\renewcommand{\tablename}{Bảng}
+\renewcommand{\chaptername}{Chương}
+\renewcommand{\appendixname}{Phụ lục}
+
+% ---------- Dinh dang chuong/muc ----------
+\titleformat{\chapter}[display]
+  {\normalfont\bfseries\color{Accent}}
+  {\Large\MakeUppercase{\chaptername}\ \thechapter}{8pt}{\Large\MakeUppercase}
+\titlespacing*{\chapter}{0pt}{-10pt}{22pt}
+\titleformat{\section}{\normalfont\large\bfseries\color{Accent}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalfont\normalsize\bfseries\itshape}{\thesubsubsection}{0.6em}{}
+
+\setlength{\parindent}{1.0cm}
+\setlength{\parskip}{3pt}
+\setlist{itemsep=1pt,topsep=3pt,parsep=0pt}
+\captionsetup{font=small,labelfont=bf,skip=6pt}
+\renewcommand{\arraystretch}{1.22}
+\setlength{\emergencystretch}{3em}
+
+% ---------- Dau trang / chan trang ----------
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Báo cáo cuối kỳ -- Thực tập cơ sở 2}
+\fancyhead[R]{\small \nouppercase{\leftmark}}
+\fancyfoot[C]{\small \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\small\thepage}\renewcommand{\headrulewidth}{0pt}}
+
+% ---------- Ma nguon ----------
+\lstdefinestyle{clean}{
+  backgroundcolor=\color{CodeBg}, basicstyle=\ttfamily\footnotesize,
+  breaklines=true, frame=single, rulecolor=\color{black!20},
+  columns=fullflexible, showstringspaces=false, numbers=left,
+  numberstyle=\tiny\color{CodeCmt}, numbersep=6pt, tabsize=2,
+  keywordstyle=\color{CodeKw}\bfseries, commentstyle=\color{CodeCmt}\itshape,
+  xleftmargin=14pt, aboveskip=6pt, belowskip=6pt}
+\lstdefinelanguage{Verilog2}{
+  morekeywords={module,endmodule,input,output,inout,wire,reg,parameter,localparam,
+    integer,assign,always,begin,end,if,else,posedge,negedge,case,endcase,default,
+    task,endtask,generate,endgenerate,ifdef,ifndef,endif,include,define},
+  morecomment=[l]{//}, morecomment=[s]{/*}{*/}}
+\lstset{style=clean}
+
+% ---------- Tien ich ----------
+\DeclareRobustCommand{\sig}[1]{\texttt{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\newcommand{\anh}[4]{%  {file}{rong}{caption}{label}
+  \begin{figure}[htbp]\centering
+  \includegraphics[width=#2\linewidth]{#1}
+  \caption{#3}\label{#4}
+  \end{figure}}
+
+\graphicspath{{figures/}}
+
+% ---------- Kieu TikZ ----------
+\tikzset{
+  box/.style={draw=Accent,line width=0.7pt,rounded corners=2pt,fill=white,align=center,
+    minimum height=9mm,font=\small,inner sep=4pt},
+  ipbox/.style={draw=Accent,line width=1.1pt,rounded corners=2pt,fill=SoftBlue,align=center,
+    minimum height=10mm,font=\small\bfseries,inner sep=4pt},
+  tealbox/.style={draw=black!75,line width=0.8pt,rounded corners=2pt,fill=SoftTeal,
+    align=center,minimum height=9mm,font=\small,inner sep=4pt},
+  amberbox/.style={draw=black!75,line width=0.8pt,rounded corners=2pt,fill=SoftAmber,
+    align=center,minimum height=9mm,font=\small,inner sep=4pt},
+  decision/.style={diamond,draw=Accent,fill=SoftAmber,aspect=2.4,align=center,
+    font=\footnotesize,inner sep=1pt},
+  term/.style={draw=Accent,rounded corners=8pt,fill=SoftBlue,align=center,minimum height=7mm,
+    font=\small\bfseries},
+  arr/.style={-{Latex[length=2.1mm,width=1.4mm]},line width=0.75pt,color=Accent},
+  darr/.style={-{Latex[length=2mm,width=1.3mm]},dashed,line width=0.7pt,color=black!70}
+}
+
+\begin{document}
+\hypersetup{pageanchor=false}
+\input{bia}
+\hypersetup{pageanchor=true}
+\pagenumbering{roman}
+
+\input{loicamon}
+
+{\setstretch{1.0}\setlength{\parskip}{0pt}
+\tableofcontents
+\clearpage
+\listoffigures
+\clearpage
+\listoftables
+}
+\clearpage
+
+\input{tuviettat}
+
+\pagenumbering{arabic}
+\input{modau}
+\input{chuong1}
+\input{chuong2}
+\input{chuong3}
+\input{ketluan}
+
+\begin{thebibliography}{99}
+\addcontentsline{toc}{chapter}{TÀI LIỆU THAM KHẢO}
+\bibitem{micron} Micron Technology, Inc., \textit{N25Q128A 128Mb, 3V, Multiple I/O Serial Flash Memory Datasheet}, Rev. T (02/2018), tài liệu 09005aef845665fe.
+\bibitem{ug470} AMD (Xilinx), \textit{7 Series FPGAs Configuration User Guide}, UG470 v1.17.
+\bibitem{ds180} AMD (Xilinx), \textit{7 Series FPGAs Data Sheet: Overview}, DS180.
+\bibitem{ds181} AMD (Xilinx), \textit{Artix-7 FPGAs Data Sheet: DC and AC Switching Characteristics}, DS181.
+\bibitem{arty} Digilent Inc., \textit{Arty A7 Reference Manual} và \textit{Arty-A7-35-Master.xdc}.
+\bibitem{vivado} AMD (Xilinx), \textit{Vivado Design Suite User Guide: Synthesis, Implementation and Timing Closure}, UG901, UG904, UG906.
+\bibitem{ug900} AMD (Xilinx), \textit{Vivado Design Suite User Guide: Logic Simulation}, UG900.
+\bibitem{moto} Motorola / NXP Semiconductors, \textit{SPI Block Guide}, S12SPIV3/D.
+\bibitem{wolf} Wayne Wolf, \textit{FPGA-Based System Design}, Prentice Hall, 2004.
+\bibitem{harris} Sarah L. Harris, David Harris, \textit{Digital Design and Computer Architecture}, Morgan Kaufmann.
+\end{thebibliography}
+
+\appendix
+\input{phuluc}
+\end{document}

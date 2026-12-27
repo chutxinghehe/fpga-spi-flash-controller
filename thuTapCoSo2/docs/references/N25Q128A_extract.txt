@@ -1,0 +1,423 @@
+PAGE 17
+Serial Peripheral Interface Modes
+The device can be driven by a microcontroller while its serial peripheral interface is in
+either of the two modes shown here. The difference between the two modes is the clock
+polarity when the bus master is in standby mode and not transferring data. Input data is
+latched in on the rising edge of the clock, and output data is available from the falling
+edge of the clock.
+Table 7: SPI Modes
+Note 1 applies to the entire table
+SPI Modes Clock Polarity
+CPOL = 0, CPHA = 0 C remains at 0 for (CPOL = 0, CPHA = 0)
+CPOL = 1, CPHA = 1 C remains at 1 for (CPOL = 1, CPHA = 1)
+Note: 1. The listed SPI modes are supported in extended, dual, and quad SPI protocols.
+Shown below is an example of three memory devices in extended SPI protocol in a sim-
+ple connection to an MCU on an SPI bus. Because only one device is selected at a time,
+that one device drives DQ1, while the other devices are High-Z.
+Resistors ensure the device is not selected if the bus master leaves S# High-Z. The bus
+master might enter a state in which all input/output is High-Z simultaneously, such as
+when the bus master is reset. Therefore, the serial clock must be connected to an exter-
+nal pull-down resistor so that S# is pulled HIGH while the serial clock is pulled LOW.
+This ensures that S# and the serial clock are not HIGH simultaneously and that tSHCH
+is met. The typical resistor value of 100kΩ, assuming that the time constant R × Cp (Cp =
+parasitic capacitance of the bus line), is shorter than the time the bus master leaves the
+SPI bus in High-Z.
+Example: Cp = 50pF, that is R × Cp = 5μs. The application must ensure that the bus mas-
+ter never leaves the SPI bus High-Z for a time period shorter than 5μs. W# and HOLD#
+should be driven either HIGH or LOW, as appropriate.
+128Mb, 3V, Multiple I/O Serial Flash Memory
+Serial Peripheral Interface Modes
+09005aef845665fe
+n25q_128mb_3v_65nm.pdf - Rev. T 02/18 EN 17 Micron Technology, Inc. reserves the right to change products or specifications without notice. © 2012 Micron Technology, Inc. All rights reserved.
+
+PAGE 27
+Table 14: Enhanced Volatile Configuration Register Bit Definitions (Continued)
+Note 1 applies to entire table
+Bit Name Settings Description Notes
+3 VPP accelerator 0 = Enabled
+1 = Disabled (Default)
+Enables or disables VPP acceleration for QUAD
+INPUT FAST PROGRAM and QUAD INPUT EX-
+TENDED FAST PROGRAM OPERATIONS.
+ 
+2:0 Output driver strength 000 = Reserved
+001 = 90 Ohms
+010 = 60 Ohms
+011 = 45 Ohms
+100 = Reserved
+101 = 20 Ohms
+110 = 15 Ohms
+111 = 30 (Default)
+Optimizes impedance at VCC/2 output voltage.  
+Notes: 1. Settings determine the device memory configuration upon a change of those settings by
+the WRITE ENHANCED VOLATILE CONFIGURATION REGISTER command. The register is
+read from or written to in all protocols by READ ENHANCED VOLATILE CONFIGURATION
+REGISTER or WRITE ENHANCED VOLATILE CONFIGURATION REGISTER commands, respec-
+tively.
+2. If bits 6 and 7 are both set to 0, the device operates in quad I/O. When either bit 6 or 7 is
+reset to 0, the device operates in dual I/O or quad I/O, respectively, following the next
+WRITE ENHANCED VOLATILE CONFIGURATION command.
+Flag Status Register
+Table 15: Flag Status Register Bit Definitions
+Note 1 applies to entire table
+Bit Name Settings Description Notes
+7 Program or
+erase
+controller
+0 = Busy
+1 = Ready
+Status bit: Indicates whether a PROGRAM, ERASE,
+WRITE STATUS REGISTER, or WRITE NONVOLATILE CON-
+FIGURATION command cycle is in progress.
+2, 3
+6 Erase suspend 0 = Not in effect
+1 = In effect
+Status bit: Indicates whether an ERASE operation has
+been or is going to be suspended.
+3
+5 Erase 0 = Clear
+1 = Failure or protection error
+Error bit: Indicates whether an ERASE operation has
+succeeded or failed.
+4, 5
+4 Program 0 = Clear
+1 = Failure or protection error
+Error bit: Indicates whether a PROGRAM operation has
+succeeded or failed. Also indicates an attempt to pro-
+gram a 0 to a 1 when VPP = VPPH and the data pattern is
+a multiple of 64 bits.
+4, 5
+3 VPP 0 = Enabled
+1 = Disabled (Default)
+Error bit: Indicates an invalid voltage on VPP during a
+PROGRAM or ERASE operation.
+4, 5
+2 Program
+suspend
+0 = Not in effect
+1 = In effect
+Status bit: Indicates whether a PROGRAM operation
+has been or is going to be suspended.
+3
+128Mb, 3V, Multiple I/O Serial Flash Memory
+Nonvolatile and Volatile Registers
+09005aef845665fe
+n25q_128mb_3v_65nm.pdf - Rev. T 02/18 EN 27 Micron Technology, Inc. reserves the right to change products or specifications without notice. © 2012 Micron Technology, Inc. All rights reserved.
+
+PAGE 29
+Command Definitions
+Table 16: Command Set
+Note 1 applies to entire table
+Command Code Extended
+Dual
+I/O
+Quad
+I/O
+Data
+Bytes Notes
+RESET Operations
+RESET ENABLE 66h Yes Yes Yes 0 2
+RESET MEMORY 99h
+IDENTIFICATION Operations
+READ ID 9E/9Fh Yes No No 1 to 20 2
+MULTIPLE I/O READ ID AFh No Yes Yes 1 to 3 2
+READ SERIAL FLASH
+DISCOVERY PARAMETER
+5Ah Yes Yes Yes 1 to ∞ 3
+READ Operations
+READ 03h Yes No No 1 to ∞ 4
+FAST READ 0Bh Yes Yes Yes 5
+DUAL OUTPUT FAST READ 3Bh Yes Yes No 1 to ∞ 5
+DUAL INPUT/OUTPUT FAST READ 0Bh
+3Bh
+BBh
+Yes Yes No 5, 6
+QUAD OUTPUT FAST READ 6Bh Yes No Yes 1 to ∞ 5
+QUAD INPUT/OUTPUT FAST READ 0Bh
+6Bh
+EBh
+Yes No Yes 5, 7
+WRITE Operations
+WRITE ENABLE 06h Yes Yes Yes 0 2
+WRITE DISABLE 04h
+REGISTER Operations
+READ STATUS REGISTER 05h Yes Yes Yes 1 to ∞ 2
+WRITE STATUS REGISTER 01h 1 2, 8
+READ LOCK REGISTER E8h Yes Yes Yes 1 to ∞ 4
+WRITE LOCK REGISTER E5h 1 4, 8
+READ FLAG STATUS REGISTER 70h Yes Yes Yes 1 to ∞ 2
+CLEAR FLAG STATUS REGISTER 50h 0
+READ NONVOLATILE
+CONFIGURATION REGISTER
+B5h Yes Yes Yes 2 2
+WRITE NONVOLATILE
+CONFIGURATION REGISTER
+B1h 2, 8
+READ VOLATILE
+CONFIGURATION REGISTER
+85h Yes Yes Yes 1 to ∞ 2
+WRITE VOLATILE
+CONFIGURATION REGISTER
+81h 1 2, 8
+128Mb, 3V, Multiple I/O Serial Flash Memory
+Command Definitions
+09005aef845665fe
+n25q_128mb_3v_65nm.pdf - Rev. T 02/18 EN 29 Micron Technology, Inc. reserves the right to change products or specifications without notice. © 2012 Micron Technology, Inc. All rights reserved.
+
+PAGE 30
+Table 16: Command Set (Continued)
+Note 1 applies to entire table
+Command Code Extended
+Dual
+I/O
+Quad
+I/O
+Data
+Bytes Notes
+READ ENHANCED VOLATILE
+CONFIGURATION REGISTER
+65h Yes Yes Yes 1 to ∞ 2
+WRITE ENHANCED VOLATILE
+CONFIGURATION REGISTER
+61h Yes Yes Yes 1 2, 8
+PROGRAM Operations
+PAGE PROGRAM 02h Yes Yes Yes 1 to 256 4, 8
+DUAL INPUT FAST PROGRAM A2h Yes Yes No 1 to 256 4, 8
+EXTENDED DUAL INPUT
+FAST PROGRAM
+02h
+A2h
+D2h
+Yes Yes No 4, 6, 8
+QUAD INPUT FAST PROGRAM 32h Yes No Yes 1 to 256 4, 8
+EXTENDED QUAD INPUT
+FAST PROGRAM
+02h
+32h
+12h
+Yes No Yes 4, 7, 8
+ERASE Operations
+SUBSECTOR ERASE 20h Yes Yes Yes 0 4, 8
+SECTOR ERASE D8h 4, 8
+BULK ERASE C7h 2, 8
+PROGRAM/ERASE RESUME 7Ah Yes Yes Yes 0 2, 8
+PROGRAM/ERASE SUSPEND 75h
+ONE-TIME PROGRAMMABLE (OTP) Operations
+READ OTP ARRAY 4Bh Yes Yes Yes 1 to 64 5
+PROGRAM OTP ARRAY 42h 4
+Notes: 1. Yes in the protocol columns indicates that the command is supported and has the same
+functionality and command sequence as other commands marked Yes.
+2. Address bytes = 0. Dummy clock cycles = 0.
+3. Address bytes = 3. Dummy clock cycles default = 8.
+4. Address bytes default = 3. Dummy clock cycles = 0.
+5. Address bytes default = 3. Dummy clock cycles default = 8. Dummy clock cycles default =
+10 (when quad SPI protocol is enabled). Dummy clock cycles is configurable by the user.
+6. When the device is in dual SPI protocol, the command can be entered with any of these
+three codes. The different codes enable compatibility between dual SPI and extended
+SPI protocols.
+7. When the device is in quad SPI protocol, the command can be entered with any of these
+three codes. The different codes enable compatibility between quad SPI and extended
+SPI protocols.
+8. The WRITE ENABLE command must be issued first before this command can be execu-
+ted.
+128Mb, 3V, Multiple I/O Serial Flash Memory
+Command Definitions
+09005aef845665fe
+n25q_128mb_3v_65nm.pdf - Rev. T 02/18 EN 30 Micron Technology, Inc. reserves the right to change products or specifications without notice. © 2012 Micron Technology, Inc. All rights reserved.
+
+PAGE 60
+Power-Up and Power-Down
+Power-Up and Power-Down Requirements
+At power-up and power-down, the device must not be selected; that is, S# must follow
+the voltage applied on VCC until VCC reaches the correct values: VCC,min at power-up and
+VSS at power-down.
+To avoid data corruption and inadvertent WRITE operations during power-up, a power-
+on reset circuit is included. The logic inside the device is held to RESET while V CC is less
+than the power-on reset threshold voltage shown here; all operations are disabled, and
+the device does not respond to any instruction. During a standard power-up phase, the
+device ignores all commands except READ STATUS REGISTER and READ FLAG STATUS
+REGISTER. These operations can be used to check the memory internal state. After
+power-up, the device is in standby power mode; the write enable latch bit is reset; the
+write in progress bit is reset; and the lock registers are configured as: (write lock bit, lock
+down bit) = (0,0).
+Normal precautions must be taken for supply line decoupling to stabilize the VCC sup-
+ply. Each device in a system should have the VCC line decoupled by a suitable capacitor
+(typically 100nF) close to the package pins. At power-down, when VCC drops from the
+operating voltage to below the power-on-reset threshold voltage shown here, all opera-
+tions are disabled and the device does not respond to any command.
+Note: If power-down occurs while a WRITE, PROGRAM, or ERASE cycle is in progress,
+data corruption may result.
+VPPH must be applied only when VCC is stable and in the VCC,min to VCC,max voltage
+range.
+Figure 33: Power-Up Timing
+ 
+VCC
+VCC,min
+VWI
+Chip
+reset
+Chip selection not allowed
+Polling allowed
+tVTW = tVTR
+Time
+Device fully accessible
+VCC,max
+SPI protocol Starting protocol
+defined by NVCR
+WIP = 1
+WEL = 0
+WIP = 0
+WEL = 0
+128Mb, 3V, Multiple I/O Serial Flash Memory
+Power-Up and Power-Down
+09005aef845665fe
+n25q_128mb_3v_65nm.pdf - Rev. T 02/18 EN 60 Micron Technology, Inc. reserves the right to change products or specifications without notice. © 2012 Micron Technology, Inc. All rights reserved.
+
+PAGE 61
+Table 30: Power-Up Timing and VWI Threshold
+Note 1 applies to entire table
+Symbol Parameter Min Max Unit
+tVTR VCC,min to read – 150 µs
+tVTW VCC,min to device fully accessible – 150 µs
+VWI Write inhibit voltage 1.5 2.5 V
+Note: 1. Parameters listed are characterized only.
+Power Loss Rescue Sequence
+If a power loss occurs during a WRITE NONVOLATILE CONFIGURATION REGISTER
+command, after the next power-on, the device might begin in an undetermined state
+(XIP mode or an unnecessary protocol). If this happens, until the next power-up, a res-
+cue sequence must reset the device to a fixed state (extended SPI protocol without XIP).
+After the rescue sequence, the issue should be resolved by running the WRITE NONVO-
+LATILE CONFIGURATION REGISTER command again. The rescue sequence is com-
+posed of two parts that must be run in the correct order. During the entire sequence,
+tSHSL2 must be at least 50ns. The first part of the sequence is DQ0 (PAD DATA) and
+DQ3 (PAD HOLD) equal to 1 for the situations listed below:
+• 7 clock cycles within S# LOW (S# becomes HIGH before 8th clock cycle)
+• + 13 clock cycles within S# LOW (S# becomes HIGH before 14th clock cycle)
+• + 25 clock cycles within S# LOW (S# becomes HIGH before 26th clock cycle)
+The second part of the sequence is exiting from dual or quad SPI protocol by using the
+following FFh sequence: DQ0 and DQ3 equal to 1 for 8 clock cycles within S# LOW; S#
+becomes HIGH before 9th clock cycle.
+After this two-part sequence the extended SPI protocol is active.
+128Mb, 3V, Multiple I/O Serial Flash Memory
+Power-Up and Power-Down
+09005aef845665fe
+n25q_128mb_3v_65nm.pdf - Rev. T 02/18 EN 61 Micron Technology, Inc. reserves the right to change products or specifications without notice. © 2012 Micron Technology, Inc. All rights reserved.
+
+PAGE 70
+AC Characteristics and Operating Conditions – Standard
+Table 38: AC Characteristics and Operating Conditions – Standard Specifications
+Parameter Symbol Min Typ1 Max Unit Notes
+Clock frequency for all commands other than
+READ (SPI-ER, QIO-SPI protocol)
+fC DC – 108 MHz –
+Clock frequency for READ commands fR DC – 54 MHz –
+Clock HIGH time tCH 4 – – ns 2
+Clock LOW time tCL 4 – – ns 1
+Clock rise time (peak-to-peak) tCLCH 0.1 – – V/ns 3, 4
+Clock fall time (peak-to-peak) tCHCL 0.1 – – V/ns 3, 4
+S# active setup time (relative to clock) tSLCH 4 – – ns –
+S# not active hold time (relative to clock) tCHSL 4 – – ns –
+Data in setup time tDVCH 2 – – ns –
+Data in hold time tCHDX 3 – – ns –
+S# active hold time (relative to clock) tCHSH 4 – – ns –
+S# not active setup time (relative to clock) tSHCH 4 – – ns –
+S# deselect time after a READ command tSHSL1 20 – – ns –
+S# deselect time after a nonREAD command tSHSL2 50 – – ns –
+Output disable time tSHQZ – – 8 ns 3
+Clock LOW to output valid under 30pF tCLQV – – 7 ns –
+Clock LOW to output valid under 10pF – – 5 ns –
+Output hold time (clock LOW) tCLQX 1 – – ns –
+Output hold time (clock HIGH) tCHQX 1 – – ns –
+HOLD command setup time (relative to clock) tHLCH 4 – – ns –
+HOLD command hold time (relative to clock) tCHHH 4 – – ns –
+HOLD command setup time (relative to clock) tHHCH 4 – – ns –
+HOLD command hold time (relative to clock) tCHHL 4 – – ns –
+HOLD command to output Low-Z tHHQX – – 8 ns 3
+HOLD command to output High-Z tHLQZ – – 8 ns 3
+Write protect setup time tWHSL 20 – – ns 5
+Write protect hold time tSHWL 100 – – ns 5
+Enhanced VPPH HIGH to S# LOW for extended
+and dual I/O page program
+tVPPHSL 200 – – ns 6
+WRITE STATUS REGISTER cycle time tW – 1.3 8 ms –
+Write NONVOLATILE CONFIGURATION REGIS-
+TER cycle time
+tWNVCR – 0.2 3 s –
+CLEAR FLAG STATUS REGISTER cycle time tCFSR – 40 – ns –
+WRITE VOLATILE CONFIGURATION REGISTER
+cycle time
+tWVCR – 40 – ns –
+WRITE VOLATILE ENHANCED CONFIGURATION
+REGISTER cycle time
+tWRVECR – 40 – ns –
+128Mb, 3V, Multiple I/O Serial Flash Memory
+AC Characteristics and Operating Conditions – Standard
+09005aef845665fe
+n25q_128mb_3v_65nm.pdf - Rev. T 02/18 EN 70 Micron Technology, Inc. reserves the right to change products or specifications without notice. © 2012 Micron Technology, Inc. All rights reserved.
+
+PAGE 71
+Table 38: AC Characteristics and Operating Conditions – Standard Specifications (Continued)
+Parameter Symbol Min Typ1 Max Unit Notes
+PAGE PROGRAM cycle time (256 bytes) tPP – 0.5 5 ms 7
+PAGE PROGRAM cycle time (n bytes) – int(n/8) ×
+0.0158
+5 ms 7
+PAGE PROGRAM cycle time, VPP = VPPH (256
+bytes)
+– 0.4 5 ms 7
+PROGRAM OTP cycle time (64 bytes) – 0.2 – ms 7
+Subsector ERASE cycle time tSSE – 0.25 0.8 s –
+Sector ERASE cycle time tSE – 0.7 3 s –
+Sector ERASE cycle time (with VPP = VPPH) – 0.6 3 s –
+Bulk ERASE cycle time tBE – 170 250 s –
+Bulk ERASE cycle time (with VPP = VPPH) – 160 250 s –
+Notes: 1. Typical values given for TA = 25 °C.
+2. tCH + tCL must add up to 1/fC.
+3. Value guaranteed by characterization; not 100% tested.
+4. Expressed as a slew-rate.
+5. Only applicable as a constraint for a WRITE STATUS REGISTER command when STATUS
+REGISTER WRITE is set to 1.
+6. VPPH should be kept at a valid level until the PROGRAM or ERASE operation has comple-
+ted and its result (success or failure) is known.
+7. When using the PAGE PROGRAM command to program consecutive bytes, optimized
+timings are obtained with one sequence including all the bytes versus several sequences
+of only a few bytes (1 < n < 256).
+8. int(A) corresponds to the upper integer part of A. For example int(12/8) = 2, int(32/8) = 4
+int(15.3) =16.
+AC Characteristics and Operating Conditions – Enhanced
+Table 39: AC Characteristics and Operating Conditions – Enhanced Specifications
+Note 1 applies to entire table.
+Parameter Symbol Min Typ Max Unit Notes
+PAGE PROGRAM cycle time (256 bytes) tPP – 0.2 0.4 ms 2
+PAGE PROGRAM cycle time (n bytes) – int(n/8) ×
+0.01
+0.4 ms 2, 3
+PAGE PROGRAM cycle time, VPP = VPPH (256
+bytes)
+– 0.2 0.4 ms 2
+PROGRAM OTP cycle time (64 bytes) – 0.2 – ms 2
+Subsector ERASE cycle time tSSE – 0.06 0.2 s –
+Sector ERASE cycle time tSE – 0.3 1 s –
+Sector ERASE cycle time (with VPP = VPPH) – 0.3 1 s –
+128Mb, 3V, Multiple I/O Serial Flash Memory
+AC Characteristics and Operating Conditions – Enhanced
+09005aef845665fe
+n25q_128mb_3v_65nm.pdf - Rev. T 02/18 EN 71 Micron Technology, Inc. reserves the right to change products or specifications without notice. © 2012 Micron Technology, Inc. All rights reserved.
+
+PAGE 72
+Table 39: AC Characteristics and Operating Conditions – Enhanced Specifications (Continued)
+Note 1 applies to entire table.
+Parameter Symbol Min Typ Max Unit Notes
+Bulk ERASE cycle time tBE – 46 250 s –
+Bulk ERASE cycle time (with VPP = VPPH) – 46 250 s –
+Notes: 1. These values are valid for product N25Q128A13Exx4xx from week code 36 2014 on-
+wards.
+2. When using the PAGE PROGRAM command to program consecutive bytes, optimized
+timings are obtained with one sequence including all the bytes versus several sequences
+of only a few bytes (1 < n < 256).
+3. int(A) corresponds to the upper integer part of A. For example int(12/8) = 2, int(32/8) = 4
+int(15.3) =16.
+128Mb, 3V, Multiple I/O Serial Flash Memory
+AC Characteristics and Operating Conditions – Enhanced
+09005aef845665fe
+n25q_128mb_3v_65nm.pdf - Rev. T 02/18 EN 72 Micron Technology, Inc. reserves the right to change products or specifications without notice. © 2012 Micron Technology, Inc. All rights reserved.

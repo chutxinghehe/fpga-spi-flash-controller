@@ -1,0 +1,41 @@
+# Digilent Arty A7-35 Rev D/E master XDC; dedicated CCLK uses STARTUPE2.
+set_property -dict {PACKAGE_PIN E3 IOSTANDARD LVCMOS33} [get_ports CLK100MHZ]
+create_clock -name sys_clk -period 10.000 [get_ports CLK100MHZ]
+set_property -dict {PACKAGE_PIN C2 IOSTANDARD LVCMOS33} [get_ports RESET_N]
+set_property -dict {PACKAGE_PIN L13 IOSTANDARD LVCMOS33} [get_ports QSPI_CS_N]
+set_property -dict {PACKAGE_PIN K17 IOSTANDARD LVCMOS33} [get_ports {QSPI_DQ[0]}]
+set_property -dict {PACKAGE_PIN K18 IOSTANDARD LVCMOS33} [get_ports {QSPI_DQ[1]}]
+set_property -dict {PACKAGE_PIN L14 IOSTANDARD LVCMOS33} [get_ports {QSPI_DQ[2]}]
+set_property -dict {PACKAGE_PIN M14 IOSTANDARD LVCMOS33} [get_ports {QSPI_DQ[3]}]
+set_property -dict {PACKAGE_PIN A8 IOSTANDARD LVCMOS33} [get_ports {SW[0]}]
+set_property -dict {PACKAGE_PIN C11 IOSTANDARD LVCMOS33} [get_ports {SW[1]}]
+set_property -dict {PACKAGE_PIN C10 IOSTANDARD LVCMOS33} [get_ports {SW[2]}]
+set_property -dict {PACKAGE_PIN A10 IOSTANDARD LVCMOS33} [get_ports {SW[3]}]
+set_property -dict {PACKAGE_PIN D9 IOSTANDARD LVCMOS33} [get_ports {BTN[0]}]
+set_property -dict {PACKAGE_PIN C9 IOSTANDARD LVCMOS33} [get_ports {BTN[1]}]
+set_property -dict {PACKAGE_PIN B9 IOSTANDARD LVCMOS33} [get_ports {BTN[2]}]
+set_property -dict {PACKAGE_PIN B8 IOSTANDARD LVCMOS33} [get_ports {BTN[3]}]
+set_property -dict {PACKAGE_PIN H5 IOSTANDARD LVCMOS33} [get_ports {LED[0]}]
+set_property -dict {PACKAGE_PIN J5 IOSTANDARD LVCMOS33} [get_ports {LED[1]}]
+set_property -dict {PACKAGE_PIN T9 IOSTANDARD LVCMOS33} [get_ports {LED[2]}]
+set_property -dict {PACKAGE_PIN T10 IOSTANDARD LVCMOS33} [get_ports {LED[3]}]
+set_property -dict {PACKAGE_PIN G6 IOSTANDARD LVCMOS33} [get_ports RGB_R]
+set_property -dict {PACKAGE_PIN F6 IOSTANDARD LVCMOS33} [get_ports RGB_G]
+set_property -dict {PACKAGE_PIN E1 IOSTANDARD LVCMOS33} [get_ports RGB_B]
+set_property -dict {PACKAGE_PIN D10 IOSTANDARD LVCMOS33} [get_ports UART_TX]
+set_property PULLUP TRUE [get_ports {QSPI_CS_N RESET_N}]
+set_property SLEW SLOW [get_ports {QSPI_CS_N QSPI_DQ[0] QSPI_DQ[2] QSPI_DQ[3]}]
+set_property DRIVE 8 [get_ports {QSPI_CS_N QSPI_DQ[0] QSPI_DQ[2] QSPI_DQ[3]}]
+set_property CFGBVS VCCO [current_design]
+set_property CONFIG_VOLTAGE 3.3 [current_design]
+# No false paths or relaxed DRC. Board asynchronous input and CCLK external
+# timing are explicitly reviewed separately in reports/RESOURCE_REPORT.md.
+# Bound the physical input path to the first synchronizer stage.
+set_max_delay -datapath_only 10.0 -from [get_ports {BTN[*] SW[*] QSPI_DQ[1]}]
+# A 10 ns register-to-pad data budget. Explicit register startpoints are
+# required by -datapath_only; clock insertion is not external data delay.
+set_max_delay -datapath_only 10.0 -from [all_registers -clock sys_clk] -to [get_ports {LED[*] RGB_R RGB_G RGB_B UART_TX QSPI_CS_N QSPI_DQ[0] QSPI_DQ[2] QSPI_DQ[3]}]
+# EOS and reset are asynchronous configuration/control inputs, not user clocks.
+set_max_delay -datapath_only 10.0 -from [get_pins -hier -filter {REF_PIN_NAME == EOS}] -to [get_pins -of_objects [get_cells -hier -filter {NAME =~ *eos_sync_reg*}] -filter {REF_PIN_NAME == D}]
+set_max_delay -datapath_only 10.0 -from [get_ports RESET_N] -to [get_pins -hier -filter {NAME =~ *pipe_reg*/CLR}]
+set_max_delay -datapath_only 10.0 -from [all_registers -clock sys_clk] -to [get_pins -hier -filter {REF_PIN_NAME == USRCCLKO}]

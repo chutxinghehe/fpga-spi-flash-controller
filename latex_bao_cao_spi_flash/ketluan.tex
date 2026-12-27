@@ -1,0 +1,23 @@
+\chapter*{KẾT LUẬN}
+\addcontentsline{toc}{chapter}{KẾT LUẬN}
+
+\noindent\textbf{Kết quả đạt được.} Đề tài đã hoàn thành việc thiết kế, mô phỏng, tổng hợp và triển khai bộ điều khiển SPI đọc/ghi NOR Flash ngoài bằng Verilog RTL thuần trên kit Digilent Arty A7-35T (\sig{xc7a35ticsg324-1L}). Do chưa có chip EEPROM ngoài, phần triển khai thực tế tập trung vào bộ nhớ NOR Flash tích hợp trên bo mạch:
+\begin{itemize}
+  \item Thiết kế theo kiến trúc phân lớp rõ ràng: \sig{clock\_enable}, \sig{spi\_master} (Mode 0, 1\,MHz, đồng bộ \sig{MISO} 2 FF), \sig{spi\_transaction} (điều khiển \sig{CS\#}, trễ setup/hold/gap), \sig{flash\_startup}/\sig{startup\_wrapper} (\sig{STARTUPE2}, 3 chu kỳ handover + 8 chu kỳ nghỉ) và \sig{flash\_controller} (FSM chính).
+  \item Tích hợp các cơ chế bảo vệ dữ liệu: khóa mặc định \sig{WRITE\_ENABLE=0}, chặn vùng boot/reserved bằng phép tính 25--26 bit, chặn vượt biên page 256 byte và sector 64\,KiB, kiểm tra điều kiện bit $1 \to 0$ trước khi ghi, kiểm tra \sig{WEL}/\sig{FSR}, giới hạn thời gian chờ (timeout) và đọc lại xác nhận.
+  \item Xây dựng giao diện người dùng độc lập gồm chống dội nút nhấn, từ chối nhấn nhiều nút đồng thời, chọn dữ liệu ghi mẫu qua \sig{SW[3:0]}, hiển thị LED/RGB và gửi báo cáo UART 115200 baud 8N1.
+  \item \textbf{Kết quả mô phỏng:} 6/6 testbench trên Vivado/XSim 2025.2 đạt toàn bộ 30 tình huống kiểm tra bắt buộc và các tình huống mở rộng (trong đó \sig{tb\_jtag\_scan} kiểm tra mô-đun hỗ trợ gỡ lỗi JTAG riêng).
+  \item \textbf{Kết quả tổng hợp và triển khai:} Bản khóa (\sig{WRITE\_ENABLE=0}) trên Vivado 2025.2 sử dụng 915 LUT, 537 FF, 0 BRAM, 0 DSP và 1 \sig{STARTUPE2}; đạt ràng buộc thời gian ở 100\,MHz (WNS $+0{,}691$\,ns, WHS $+0{,}083$\,ns, WPWS $+4{,}500$\,ns, TNS = THS = $0$\,ns); DRC ghi nhận 0 Error và 0 Critical Warning; kiểm toán chân đạt 23/23 khớp Master XDC. Kết quả tổng hợp riêng (OOC) \sig{flash\_controller} ở chế độ mở khóa (\sig{WRITE\_ENABLE=1}) dùng 494 LUT và 485 FF.
+  \item \textbf{Kết quả kiểm thử phần cứng:} Chạy trên kit ở chế độ khóa chỉ đọc (\sig{WRITE\_ENABLE=0}, UART COM9, 115200 8N1), mạch đọc đúng \sig{JEDEC ID: 20 BA 18}, \sig{STATUS: 00}, \sig{FLAGS: 80} và vượt qua 30 kiểm tra khóa. Các thao tác ghi trang và xóa sector chưa được thực thi trên phần cứng để bảo toàn dữ liệu cấu hình trong Flash.
+\end{itemize}
+
+\medskip
+\noindent\textbf{Hướng phát triển.}
+\begin{enumerate}
+  \item Mở rộng bộ đệm ghi trang từ 16 byte lên đủ một page 256 byte bằng BRAM.
+  \item Bổ sung đọc bảng tham số tự mô tả SFDP (\sig{5Ah}) và các thanh ghi cấu hình để tự nhận biết chip ở chế độ chỉ đọc.
+  \item Mở rộng lên Dual SPI (x2) và Quad SPI (x4) để tăng tốc độ đọc dữ liệu.
+  \item Bổ sung lõi ILA để quan sát trực tiếp tín hiệu \sig{CCLK}/\sig{CS\#}/\sig{DQ0}/\sig{DQ1} trên bo mạch khi nâng tần số SPI cao hơn 1\,MHz.
+  \item Bổ sung cấu hình và phần cứng thử nghiệm EEPROM SPI (ví dụ dòng 25LCxxx/AT25xxx) bằng cách hỗ trợ độ rộng địa chỉ 16 bit.
+\end{enumerate}
+\clearpage

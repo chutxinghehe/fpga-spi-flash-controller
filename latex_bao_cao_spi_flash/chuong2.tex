@@ -1,0 +1,244 @@
+\chapter{GIẢI PHÁP THIẾT KẾ}
+
+Chương này trình bày cách thiết kế cụ thể bộ điều khiển SPI đọc/ghi Flash ngoài trên kit Arty A7-35T: yêu cầu cần đạt, sơ đồ khối phân chia các mô-đun, cách hoạt động của tầng SPI, trình tự khởi động qua \sig{STARTUPE2}, máy trạng thái chính, các lớp bảo vệ vùng nhớ, giao diện người dùng và cách kiểm tra.
+
+\section{Tổng quan chức năng và phạm vi kiểm tra}
+
+Hệ thống được xây dựng bằng ngôn ngữ Verilog thuần để giao tiếp với bộ nhớ NOR Flash ngoài trên bo mạch Arty A7-35T mà không sử dụng vi xử lý mềm hay sơ đồ khối tự động. Thay vì liệt kê các ràng buộc rời rạc, Bảng~\ref{tab:requirements} khái quát những chức năng mà mạch thực hiện cũng như các nội dung chính sẽ được đưa vào kiểm tra trong quá trình mô phỏng, tổng hợp và chạy thử trên kit.
+
+\begin{table}[htbp]
+\centering
+\caption{Khái quát các chức năng thực hiện và nội dung kiểm tra của hệ thống}\label{tab:requirements}
+\begin{tabularx}{\linewidth}{|c|l|Y|}
+\hline
+\textbf{STT} & \textbf{Hạng mục} & \textbf{Nội dung thực hiện và kiểm tra} \\ \hline
+1 & Truyền thông SPI một đường dữ liệu & Giao tiếp theo chuẩn SPI Mode 0 (tốc độ xung nhịp 1\,MHz chia từ xung nhịp hệ thống 100\,MHz) và xuất xung nhịp ra chân cấu hình qua khối \sig{STARTUPE2}. Kiểm tra đủ 8 xung nhịp cho mỗi byte, đúng thứ tự bit cao trước, đúng thời gian giữ chân chọn chip. \\ \hline
+2 & Khởi động an toàn & Chờ tín hiệu hoàn tất cấu hình của FPGA, chờ ổn định nguồn, phát các xung nhịp chuyển giao và xung nhịp nghỉ trước khi gửi lệnh đầu tiên. Kiểm tra việc không phát bất kỳ lệnh ghi hay xóa nào trong lúc khởi động. \\ \hline
+3 & Các thao tác với Flash & Đọc mã định danh, đọc thanh ghi trạng thái, đọc thanh ghi cờ trạng thái, đọc dữ liệu nhiều byte liên tiếp, ghi dữ liệu theo trang và xóa vùng 64\,KiB. Kiểm tra dữ liệu đọc về khớp chính xác với dữ liệu đã ghi hoặc trạng thái sau khi xóa. \\ \hline
+4 & Bảo vệ vùng nhớ & Mặc định khóa các lệnh ghi/xóa ở mức tổng hợp; chặn vùng khởi động, vùng dự phòng, địa chỉ vượt dung lượng và thao tác tràn biên trang hoặc chưa canh lề vùng xóa. Kiểm tra mạch từ chối đúng và không gửi lệnh xuống dây SPI khi vi phạm. \\ \hline
+5 & Kiểm tra trước và sau ghi/xóa & Đọc kiểm tra điều kiện chỉ đổi bit từ 1 xuống 0 trước khi ghi; chờ cờ báo bận có giới hạn thời gian; kiểm tra cờ báo lỗi và đọc lại toàn bộ dữ liệu sau ghi/xóa. Kiểm tra khả năng bắt lỗi khi dữ liệu sai hoặc khi chip bị treo bận. \\ \hline
+6 & Giao diện quan sát & Điều khiển qua 4 nút nhấn, 4 công tắc; hiển thị bằng 4 đèn LED đơn và 1 đèn LED màu; gửi thông báo dạng chữ qua UART (115200 baud, 8N1). Kiểm tra lọc dội phím, từ chối nhấn nhiều nút cùng lúc, bỏ qua thao tác khi mạch đang bận và giải mã đúng từng ký tự UART. \\ \hline
+7 & Triển khai trên FPGA & Kiểm tra số tài nguyên sử dụng (LUT, Flip-Flop, bộ nhớ khối, DSP), phân tích thời gian ở xung nhịp 100\,MHz, rà soát lỗi quy tắc thiết kế và kiểm tra khớp toàn bộ chân tín hiệu với sơ đồ chân chính thức của bo mạch. \\ \hline
+8 & Thử nghiệm trên kit thật & Nạp thiết kế bản khóa lên bộ nhớ cấu hình tạm thời qua cáp JTAG, thu log khởi động qua UART để kiểm tra khả năng nhận diện đúng chip Flash, đọc dữ liệu và xử lý khi giả lập lỗi đường dữ liệu nhận về. \\ \hline
+\end{tabularx}
+\end{table}
+
+\section{Kiến trúc hệ thống tổng thể}
+
+Để mạch dễ hiểu, dễ kiểm tra từng phần và dễ tái sử dụng cho những dự án khác (ví dụ chuyển sang giao tiếp với chip EEPROM SPI), toàn bộ hệ thống không được dồn vào một tệp Verilog duy nhất mà chia thành nhiều lớp độc lập. Mỗi lớp chỉ phụ trách một nhóm việc rõ ràng và trao đổi với lớp kề bên bằng những tín hiệu đơn giản. Sơ đồ khối tổng thể của hệ thống được trình bày ở Hình~\ref{fig:sys_arch}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=7mm and 9mm]
+  \node[box,minimum width=26mm] (io) {\sig{BTN[3:0]}\\ \sig{SW[3:0]}};
+  \node[box,minimum width=28mm,right=of io] (deb) {Đồng bộ 2 FF\\Lọc dội / chọn lệnh};
+  \node[ipbox,minimum width=32mm,right=of deb] (fc) {\sig{flash\_controller}\\FSM chính \& bảo vệ};
+  \node[box,minimum width=30mm,below=9mm of fc] (tx) {\sig{spi\_transaction}\\Quản lý \sig{CS\#} / khung};
+  \node[box,minimum width=30mm,left=of tx] (spi) {\sig{spi\_master}\\\sig{clock\_enable} (1\,MHz)};
+  \node[tealbox,minimum width=28mm,left=of spi] (st) {\sig{startup\_wrapper}\\\sig{STARTUPE2} (\sig{CCLK})};
+  \node[amberbox,minimum width=26mm,below=9mm of st] (flash) {NOR Flash\\N25Q128A};
+
+  \node[tealbox,minimum width=28mm,above=9mm of fc] (urep) {\sig{uart\_report}\\Tạo chuỗi ASCII};
+  \node[box,minimum width=26mm,left=of urep] (utx) {\sig{uart\_tx}\\115200 8N1};
+  \node[box,minimum width=26mm,left=of utx] (pc) {Máy tính\\Terminal UART};
+  \node[box,minimum width=28mm,below=9mm of tx] (led) {\sig{led\_controller}\\LED[3:0] / RGB};
+
+  \draw[arr] (io) -- (deb);
+  \draw[arr] (deb) -- node[above,font=\scriptsize]{req, op} (fc);
+  \draw[arr] (fc) -- (tx);
+  \draw[arr] (tx) -- (spi);
+  \draw[arr] (spi) -- node[above,font=\scriptsize]{\sig{sclk}} (st);
+  \draw[arr] (st) -- node[left,font=\scriptsize]{\sig{CCLK}} (flash);
+  \draw[arr] (spi.south) |- ($(flash.east)+(0,2mm)$);
+  \draw[arr] (tx.south west) -- ++(0,-3mm) -| ($(flash.north east)+(-2mm,0)$);
+  \draw[arr] (fc.north) -- (urep.south);
+  \draw[arr] (urep) -- (utx);
+  \draw[arr] (utx) -- (pc);
+  \draw[arr] (fc.east) -- ++(5mm,0) |- (led.east);
+\end{tikzpicture}
+\caption{Sơ đồ khối tổng thể bộ điều khiển SPI NOR Flash trên Arty A7-35T}\label{fig:sys_arch}
+\end{figure}
+
+Luồng hoạt động chung của toàn hệ thống diễn ra theo hai chiều rất mạch lạc:
+
+\begin{enumerate}
+  \item \textbf{Chiều điều khiển từ người dùng xuống chip nhớ:} Khi người dùng gạt công tắc và nhấn một trong bốn nút trên bo mạch, tín hiệu cơ khí bên ngoài đi vào tầng lọc đầu vào (gồm mạch đồng bộ hai flip-flop và mạch lọc dội phím). Tầng này chuyển thao tác nhấn phím thành một xung kích hoạt gọn và sạch, đồng thời kiểm tra để loại bỏ trường hợp nhấn nhiều nút cùng lúc. Xung yêu cầu sau đó được chuyển sang khối điều khiển chính (\sig{flash\_controller}). Tại đây, khối điều khiển kiểm tra toàn bộ điều kiện an toàn (mạch đã sẵn sàng chưa, có bị khóa ghi/xóa không, địa chỉ và độ dài có hợp lệ không). Nếu mọi điều kiện đều ổn, khối điều khiển mới gửi yêu cầu xuống tầng đóng gói khung giao dịch (\sig{spi\_transaction}). Tầng này chịu trách nhiệm kéo chân chọn chip xuống thấp, lần lượt ghép mã lệnh, địa chỉ 24 bit và các byte dữ liệu rồi chuyển từng byte một xuống tầng dịch bit (\sig{spi\_master}). Cuối cùng, xung nhịp do \sig{spi\_master} tạo ra được đưa qua khối \sig{startup\_wrapper} (chứa nguyên thủy \sig{STARTUPE2}) để xuất ra chân vật lý \sig{CCLK} nối thẳng vào chip Flash ngoài.
+  \item \textbf{Chiều phản hồi từ chip nhớ về người dùng:} Dữ liệu từ chip Flash trả về trên đường dữ liệu nhận được đi ngược lại qua hai flip-flop đồng bộ bên trong \sig{spi\_master}. Cứ ghép đủ 8 bit, \sig{spi\_master} gửi byte đó lên \sig{spi\_transaction}. Tầng giao dịch loại bỏ các byte vô nghĩa xuất hiện trong lúc gửi mã lệnh và địa chỉ, chỉ chuyển tiếp những byte dữ liệu thật sự lên \sig{flash\_controller}. Khối điều khiển chính lưu lại mã định danh, thanh ghi trạng thái, dữ liệu đọc hoặc cập nhật mã lỗi. Ngay khi một thao tác kết thúc, trạng thái thực tế được chụp lại đưa cho \sig{uart\_report} đổi sang các dòng chữ dễ đọc rồi gửi qua \sig{uart\_tx} lên cửa sổ terminal trên máy tính; đồng thời \sig{led\_controller} cập nhật 4 LED đơn và đèn LED màu để người dùng quan sát nhanh ngay trên bo mạch.
+\end{enumerate}
+
+Một ưu điểm lớn của kiến trúc phân lớp này là tách biệt hoàn toàn phần \textit{giao thức dây dẫn} (không cần biết bên kia là Flash hay EEPROM, chỉ biết truyền/nhận byte và điều khiển chân chọn chip) với phần \textit{nghiệp vụ bộ nhớ} (biết quy tắc xóa trước khi ghi, biết kiểm tra thanh ghi trạng thái và cờ lỗi). Nhờ vậy, khi mô phỏng, ta có thể kiểm tra riêng tầng truyền byte SPI, riêng bộ phát UART, riêng mô hình bộ nhớ Flash rồi mới ghép lại kiểm tra toàn hệ thống. Nhiệm vụ cụ thể của từng tệp Verilog trong thư mục \sig{rtl/} được tóm tắt ở Bảng~\ref{tab:modules}.
+
+\begin{table}[htbp]
+\centering
+\caption{Nhiệm vụ các mô-đun Verilog RTL trong hệ thống}\label{tab:modules}
+\begin{tabularx}{\linewidth}{|l|Y|}
+\hline
+\textbf{Tệp / Mô-đun} & \textbf{Nhiệm vụ chính} \\ \hline
+\sig{flash\_config.vh} & Chứa các hằng số dùng chung: mã ID, dung lượng, timeout, địa chỉ test, mã lệnh và mã lỗi. \\ \hline
+\sig{reset\_sync.v} & Nhả tín hiệu reset đồng bộ theo cạnh lên xung nhịp. \\ \hline
+\sig{debounce.v} & Đồng bộ 2 FF, lọc rung phím và tạo một xung ngắn khi nhấn nút. \\ \hline
+\sig{clock\_enable.v} & Tạo xung cho phép để chia tần \sig{SCLK} xuống 1\,MHz mà không sinh clock phụ. \\ \hline
+\sig{spi\_master.v} & Gửi/nhận 1 byte SPI Mode 0 MSB trước, đồng bộ \sig{MISO} qua 2 FF. \\ \hline
+\sig{spi\_transaction.v} & Kéo/nhả \sig{CS\#}, đảm bảo độ trễ setup/hold/gap, gửi opcode, địa chỉ 24 bit và các byte dữ liệu. \\ \hline
+\sig{flash\_startup.v} & Chờ ổn định nguồn sau \sig{EOS}, phát 3 chu kỳ handover và 8 chu kỳ nghỉ khi \sig{CS\#} cao. \\ \hline
+\sig{startup\_wrapper.v} & Gọi \sig{STARTUPE2} khi chạy thật; dùng mô hình hành vi khi mô phỏng (\sig{SIMULATION=1}). \\ \hline
+\sig{flash\_controller.v} & FSM chính: khởi động, kiểm tra bảo vệ, chạy lệnh đọc/ghi/xóa, poll \sig{WIP}, đọc \sig{FSR} và verify. \\ \hline
+\sig{uart\_tx.v} & Gửi từng byte nối tiếp theo chuẩn 8N1, tốc độ 115200 baud. \\ \hline
+\sig{uart\_report.v} & Chụp lại trạng thái (ID, SR, FSR, dữ liệu, mã lỗi) rồi xuất thành dòng chữ ASCII gửi qua UART. \\ \hline
+\sig{led\_controller.v} & Điều khiển 4 LED đơn và LED RGB báo trạng thái sẵn sàng, bận hoặc lỗi. \\ \hline
+\sig{top.v} & Nối toàn bộ hệ thống, quản lý bus \sig{QSPI\_DQ}, đồng bộ công tắc và xử lý nút nhấn. \\ \hline
+\end{tabularx}
+\end{table}
+
+\section{Thiết kế tầng giao dịch SPI x1}
+
+\subsection{Mô-đun \sig{spi\_master}}
+
+Mỗi khi có xung \sig{start}, \sig{spi\_master} gửi và nhận đúng 8 bit theo chuẩn SPI Mode 0 (MSB trước). Bên trong dùng \sig{clock\_enable} tạo nhịp \sig{tick} mỗi \sig{HALF\_DIV} chu kỳ hệ thống. Đường \sig{miso} từ ngoài vào được đưa qua thanh ghi đồng bộ 2 tầng \sig{miso\_sync} (\sig{ASYNC\_REG="TRUE"}) trước khi lấy mẫu ở cạnh lên \sig{sclk}. Hệ số chia \sig{HALF\_DIV} phải từ 4 trở lên để hai tầng đồng bộ kịp ổn định.
+
+\subsection{Mô-đun \sig{spi\_transaction}}
+
+Mô-đun \sig{spi\_transaction} quản lý trọn một lần hạ/nâng chân \sig{CS\#} cho các loại lệnh khác nhau (chỉ có opcode, opcode + dữ liệu, hoặc opcode + địa chỉ 24 bit + dữ liệu). Máy trạng thái gồm 6 bước như Hình~\ref{fig:tx_fsm}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=8mm and 13mm]
+  \node[term,minimum width=18mm] (idle) {\sig{IDLE}};
+  \node[box,minimum width=20mm,right=of idle] (setup) {\sig{SETUP}\\\scriptsize CS\#=0};
+  \node[box,minimum width=20mm,right=of setup] (launch) {\sig{LAUNCH}\\\scriptsize gửi 1 byte};
+  \node[box,minimum width=23mm,right=of launch] (wait) {\sig{WAIT\_BYTE}\\\scriptsize chờ \sig{byte\_done}};
+  \node[box,minimum width=20mm,below=10mm of wait] (hold) {\sig{HOLD}\\\scriptsize giữ CS\#=0};
+  \node[box,minimum width=20mm,left=of hold] (gap) {\sig{GAP}\\\scriptsize CS\#=1};
+
+  \draw[arr] (idle) -- node[above,font=\scriptsize]{\sig{start}} (setup);
+  \draw[arr] (setup) -- node[above,font=\scriptsize]{đủ delay} (launch);
+  \draw[arr] (launch) -- (wait);
+  \draw[arr] (wait.north) -- ++(0,5mm) -| node[pos=0.25,above,font=\scriptsize]{còn byte} (launch.north);
+  \draw[arr] (wait) -- node[right,font=\scriptsize]{đủ \sig{total}} (hold);
+  \draw[arr] (hold) -- node[above,font=\scriptsize]{đủ delay} (gap);
+  \draw[arr] (gap.west) -| node[pos=0.25,below,font=\scriptsize]{\sig{done=1}} (idle.south);
+\end{tikzpicture}
+\caption{Máy trạng thái của mô-đun \sig{spi\_transaction}}\label{fig:tx_fsm}
+\end{figure}
+
+Mỗi khoảng chờ ở \sig{SETUP}, \sig{HOLD} và \sig{GAP} đều dài tối thiểu \sig{HALF\_DIV} chu kỳ \sig{clk} (500\,ns trên phần cứng), lớn hơn nhiều so với mức tối thiểu 20--50\,ns của chip Flash. Các byte trả về sau phần header (opcode/địa chỉ) được xuất ra qua các tín hiệu \sig{rx\_valid}, \sig{rx\_data} và \sig{rx\_index}.
+
+\section{Thiết kế bước khởi động qua STARTUPE2}
+
+Mô-đun \sig{startup\_wrapper} dùng tham số \sig{SIMULATION} để chọn giữa phần cứng thật và mô phỏng:
+\begin{itemize}
+  \item \textbf{Khi chạy thật (\sig{SIMULATION=0}):} gọi trực tiếp khối \sig{STARTUPE2}~\cite{ug470} với \sig{USRCCLKTS=0}, nối \sig{user\_sclk} vào \sig{USRCCLKO}.
+  \item \textbf{Khi mô phỏng (\sig{SIMULATION=1}):} dùng một mạch nhỏ giả lập \sig{eos} lên 1 sau 11 chu kỳ và chỉ cho xung nhịp ra \sig{sim\_cclk} sau 3 cạnh xuống đầu tiên.
+\end{itemize}
+
+Sau khi \sig{eos} lên mức cao, \sig{flash\_startup} giữ \sig{cs\_n=1}, chờ 10\,ms để nguồn ổn định, rồi phát 11 chu kỳ xung nhịp (3 chu kỳ handover + 8 chu kỳ nghỉ). Xong bước này, bộ điều khiển mới đọc JEDEC ID (\sig{9Fh}), kiểm tra \sig{WIP} qua SR (\sig{05h}) và kiểm tra sạch lỗi qua FSR (\sig{70h}) rồi mới bật cờ \sig{ready=1}. Theo logic thiết kế, trong giai đoạn khởi động không phát bất kỳ lệnh ghi hay xóa nào.
+
+\section{Thiết kế máy trạng thái điều khiển chính (\sig{flash\_controller})}
+
+\subsection{Mã thao tác và mã lỗi}
+
+Mỗi khi nhận xung \sig{request}, \sig{flash\_controller} chốt ngay loại lệnh, địa chỉ 25 bit, độ dài và dữ liệu ghi (tối đa 16 byte mỗi lần ghi) để giữ ổn định suốt giao dịch. Nếu lệnh vi phạm điều kiện bảo vệ thì mạch trả về \sig{done=1} cùng mã lỗi và không gửi gì xuống dây SPI. Danh sách mã thao tác và mã lỗi được trình bày trong Bảng~\ref{tab:ops_errs}.
+
+\begin{table}[htbp]
+\centering
+\caption{Mã thao tác (\sig{OP\_*}) và mã lỗi (\sig{ERR\_*}) của \sig{flash\_controller}}\label{tab:ops_errs}
+\begin{tabularx}{\linewidth}{|c|l|Y|c|l|Y|}
+\hline
+\textbf{Mã} & \textbf{Thao tác} & \textbf{Ý nghĩa} & \textbf{Mã} & \textbf{Mã lỗi} & \textbf{Nguyên nhân} \\ \hline
+0 & \sig{OP\_ID} & Nhận diện lại ID/SR/FSR & 0 & \sig{ERR\_NONE} & Thành công \\ \hline
+1 & \sig{OP\_STATUS} & Đọc thanh ghi SR & 1 & \sig{ERR\_LOCKED} & Đang khóa (\sig{WRITE\_ENABLE=0}) \\ \hline
+2 & \sig{OP\_READ} & Đọc $N$ byte liên tục & 2 & \sig{ERR\_ID} & Sai JEDEC ID \\ \hline
+3 & \sig{OP\_PROGRAM} & Ghi trang (tối đa 16\,B) & 3 & \sig{ERR\_ADDRESS} & Sai dải hoặc vùng cấm \\ \hline
+4 & \sig{OP\_ERASE} & Xóa sector 64\,KiB & 4 & \sig{ERR\_BOUNDARY} & Vượt biên page / chưa canh lề \\ \hline
+-- & -- & -- & 5 & \sig{ERR\_TIMEOUT} & Quá thời gian chờ \sig{WIP} \\ \hline
+-- & -- & -- & 6 & \sig{ERR\_WEL} & \sig{WEL} không bật/tắt đúng \\ \hline
+-- & -- & -- & 7 & \sig{ERR\_NEEDS\_ERASE} & Ghi cần đổi bit $0 \to 1$ \\ \hline
+-- & -- & -- & 8 & \sig{ERR\_VERIFY} & Đọc lại không khớp \\ \hline
+-- & -- & -- & 9 & \sig{ERR\_FLAGS} & Có lỗi trong thanh ghi FSR \\ \hline
+-- & -- & -- & 10 & \sig{ERR\_BUTTONS} & Nhấn nhiều nút cùng lúc \\ \hline
+-- & -- & -- & 11 & \sig{ERR\_NOT\_READY} & Mạch chưa sẵn sàng \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Trình tự ghi và xóa an toàn}
+
+Để tránh ghi lỗi hoặc mất dữ liệu, hai thao tác ghi (\sig{OP\_PROGRAM}) và xóa (\sig{OP\_ERASE}) luôn đi qua đầy đủ các bước trong Hình~\ref{fig:prog_erase_flow}. Riêng khi xóa sector, bước đọc lại kiểm tra toàn bộ 65.536 byte (64\,KiB) xem tất cả đã về \sig{0xFF} hay chưa.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=5.5mm and 5.5mm]
+  \node[term,minimum width=24mm] (s1) {Kiểm tra khóa\\\& vùng nhớ};
+  \node[box,minimum width=23mm,right=of s1] (s2) {Đọc trước\\(nếu ghi)};
+  \node[box,minimum width=22mm,right=of s2] (s3) {Kiểm tra\\FSR sạch};
+  \node[box,minimum width=21mm,right=of s3] (s4) {Phát lệnh\\\sig{WREN (06h)}};
+  \node[box,minimum width=22mm,right=of s4] (s5) {Xác nhận\\\sig{WEL=1, WIP=0}};
+
+  \node[amberbox,minimum width=22mm,below=8mm of s5] (s6) {Phát lệnh\\\sig{02h} / \sig{D8h}};
+  \node[box,minimum width=21mm,left=of s6] (s7) {Chờ \sig{WIP=0}\\(có timeout)};
+  \node[box,minimum width=22mm,left=of s7] (s8) {Kiểm tra \sig{WEL=0}\\\& \sig{FSR} sạch};
+  \node[tealbox,minimum width=23mm,left=of s8] (s9) {Đọc lại kiểm tra\\(\sig{03h})};
+  \node[term,minimum width=24mm,left=of s9] (s10) {Báo \sig{done=1}\\kèm kết quả};
+
+  \draw[arr] (s1) -- (s2);
+  \draw[arr] (s2) -- (s3);
+  \draw[arr] (s3) -- (s4);
+  \draw[arr] (s4) -- (s5);
+  \draw[arr] (s5) -- (s6);
+  \draw[arr] (s6) -- (s7);
+  \draw[arr] (s7) -- (s8);
+  \draw[arr] (s8) -- (s9);
+  \draw[arr] (s9) -- (s10);
+\end{tikzpicture}
+\caption{Các bước thực hiện an toàn cho lệnh ghi (\sig{OP\_PROGRAM}) và xóa (\sig{OP\_ERASE})}\label{fig:prog_erase_flow}
+\end{figure}
+
+Nếu bất kỳ bước nào sai, mạch dừng ngay và báo mã lỗi cụ thể. Riêng khi bị timeout, cờ \sig{ready} sẽ về \sig{0} để người dùng phải nhấn nhận diện lại (\sig{OP\_ID}) trước khi làm tiếp.
+
+\section{Bảo vệ vùng nhớ và giao diện người dùng}
+
+\subsection{Phân chia vùng nhớ và khóa mặc định}
+
+Phép cộng kiểm tra biên địa chỉ được mở rộng lên 25--26 bit để không bị tràn số ở cuối vùng nhớ 16\,MiB. Các vùng nhớ được quy định như sau:
+\begin{itemize}
+  \item \textbf{Vùng khởi động (boot)} \sig{[0x000000, 0x400000)}: cấm ghi và xóa.
+  \item \textbf{Vùng thử nghiệm} \sig{[0xFD0000, 0xFE0000)} (64\,KiB): vùng duy nhất cho phép ghi/xóa khi bật \sig{WRITE\_ENABLE=1}.
+  \item \textbf{Vùng dự phòng (reserved)} \sig{[0xFE0000, 0x1000000)}: cấm ghi và xóa.
+\end{itemize}
+
+Ngoài ra, mặc định cả \sig{flash\_controller} lẫn \sig{top} đều đặt \sig{WRITE\_ENABLE=0}. Khi đó các nhánh gửi lệnh \sig{06h}/\sig{02h}/\sig{D8h} bị loại bỏ ngay lúc tổng hợp.
+
+\subsection{Chức năng các nút nhấn, công tắc, LED và UART}
+
+\begin{itemize}
+  \item \sig{SW[3:0]}: Cung cấp 4 bit thấp cho giá trị ghi mẫu (\sig{write\_value = \{4'b0, sw\_sync\}}, dải \sig{0x00}--\sig{0x0F}; ví dụ gạt \sig{SW = 4'b1011} tương ứng \sig{0x0B}).
+  \item \sig{BTN[0]}: Nhận diện lại chip Flash (\sig{OP\_ID}).
+  \item \sig{BTN[1]}: Xóa sector \sig{0xFD0000} (báo \sig{WRITE PROTECTED} ở bản khóa).
+  \item \sig{BTN[2]}: Ghi byte mẫu \sig{\{4'b0, SW[3:0]\}} tại \sig{0xFD0000} (báo \sig{WRITE PROTECTED} ở bản khóa).
+  \item \sig{BTN[3]}: Đọc 1 byte tại \sig{0xFD0000} và hiển thị 4 bit thấp lên \sig{LED[3:0]}.
+\end{itemize}
+
+Mỗi khi thực hiện xong hoặc gặp lỗi, \sig{uart\_report} chụp lại toàn bộ trạng thái hiện tại (JEDEC ID, SR, FSR, dữ liệu đọc, mã lỗi) và gửi thành chuỗi ký tự ASCII qua \sig{uart\_tx} (115200 baud, 8N1). Nếu mạch đang bận thì lần nhấn nút mới sẽ bị bỏ qua.
+
+\section{Cách kiểm tra thiết kế}
+
+Để chắc chắn mạch hoạt động đúng cả khi chạy bình thường lẫn khi gặp sự cố, quá trình kiểm tra được chia thành ba bước nối tiếp nhau từ mức mô phỏng cho đến chạy trên phần cứng thật:
+
+\begin{enumerate}
+  \item \textbf{Mô phỏng trên máy tính bằng Vivado/XSim:} Một mô hình bộ nhớ Flash giả lập (\sig{flash\_model.v}) được viết riêng biệt để đóng vai chip Flash bên ngoài. Mô hình này có độ trễ ngõ ra \sig{MISO} 7\,ns, cờ báo bận, chốt cho phép ghi, quy tắc ghi chỉ đổi bit từ 1 xuống 0, xóa vùng 64\,KiB và giữ nguyên dữ liệu khi bộ điều khiển bị reset. Sáu testbench tự kiểm tra tự động đối chiếu kết quả thực tế với giá trị mong đợi qua các nhóm tình huống ở Bảng~\ref{tab:test_plan}; trong đó \sig{tb\_jtag\_scan} kiểm tra mô-đun giao tiếp gỡ lỗi JTAG phụ trợ (\sig{DEBUG\_JTAG=1}), tách biệt với bản SPI chỉ đọc mặc định.
+  \item \textbf{Tổng hợp và triển khai trên Vivado:} Sau khi mô phỏng đạt toàn bộ, thiết kế được đưa qua các bước tổng hợp, bố trí linh kiện và nối dây để xem lượng tài nguyên FPGA tiêu thụ, kiểm tra mạch có đáp ứng xung nhịp 100\,MHz không, rà soát các cảnh báo thiết kế và đối chiếu lại toàn bộ 23 chân tín hiệu với sơ đồ chân chính thức của bo mạch Arty A7-35T.
+  \item \textbf{Kiểm thử thực tế trên kit Arty A7-35T:} Phiên bản khóa ghi/xóa (\sig{WRITE\_ENABLE=0}) được nạp vào bộ nhớ cấu hình tạm thời (SRAM) của FPGA thông qua cáp JTAG, sau đó thu các dòng thông báo gửi lên máy tính qua cổng UART để xác nhận mạch đọc đúng mã định danh, thanh ghi trạng thái và xử lý an toàn khi giả lập lỗi đường dữ liệu nhận về. Các lệnh ghi/xóa không được chạy trên phần cứng thật nhằm bảo toàn dữ liệu cấu hình trong Flash.
+\end{enumerate}
+
+\begin{table}[htbp]
+\centering
+\caption{Các nhóm tình huống được kiểm tra trong quá trình mô phỏng}\label{tab:test_plan}
+\begin{tabularx}{\linewidth}{|l|Y|}
+\hline
+\textbf{Nhóm kiểm tra} & \textbf{Những gì được kiểm tra cụ thể} \\ \hline
+Truyền và nhận từng byte SPI & Trạng thái reset ban đầu; phát đúng 8 xung nhịp ở tần số 1\,MHz; truyền bit cao trước ra dây dữ liệu gửi đi và thu đúng byte trả về từ dây dữ liệu nhận. \\ \hline
+Khởi động và đọc thông tin chip & Phát đủ 3 chu kỳ chuyển giao và 8 chu kỳ xung nhịp nghỉ trước khi gửi lệnh; đọc đúng mã định danh \sig{20BA18}, thanh ghi trạng thái và đọc liên tục nhiều byte khi giữ chân chọn chip ở mức thấp. \\ \hline
+Ghi dữ liệu, xóa vùng và đối chiếu & Gửi lệnh cho phép ghi và kiểm tra cờ trước khi ghi/xóa; xóa sạch toàn bộ 64\,KiB mà không ảnh hưởng vùng bên cạnh; ghi thử một byte và nhiều byte rồi tự động đọc lại để so sánh; đảm bảo mô hình bỏ qua thao tác ghi nếu chưa được cho phép ghi. \\ \hline
+Bảo vệ vùng nhớ và xử lý lỗi & Giới hạn thời gian chờ khi chip kẹt bận; chặn ghi/xóa vào vùng khởi động, vùng dự phòng, vượt dung lượng hoặc tràn biên trang 256 byte; từ chối ghi cần đổi bit từ 0 lên 1; phát hiện sai mã định danh, dây dữ liệu nhận bị kẹt mức cao, kẹt mức thấp hoặc thả nổi; xử lý reset giữa chừng mà không làm mất dữ liệu đã lưu; đảm bảo bản khóa không phát bất kỳ lệnh ghi/xóa nào; phát hiện sai lệch khi đọc lại và phục hồi khi nhận diện lại chip. \\ \hline
+Giao diện nút nhấn, đèn và UART & Lọc bỏ các xung rung ngắn khi nhấn nút; từ chối và báo lỗi khi nhấn nhiều nút cùng lúc hoặc nhấn lệch gần nhau; hiển thị đúng giá trị lên đèn LED đơn và đèn màu; gửi và giải mã đúng từng khung UART ở tốc độ 115200 baud, định dạng 8N1. \\ \hline
+\end{tabularx}
+\end{table}

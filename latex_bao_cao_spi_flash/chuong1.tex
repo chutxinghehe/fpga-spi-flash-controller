@@ -1,0 +1,312 @@
+\chapter{CƠ SỞ LÝ THUYẾT}
+
+Chương này trình bày các kiến thức nền tảng để xây dựng bộ điều khiển SPI đọc/ghi Flash ngoài trên FPGA: giao thức SPI Mode 0, so sánh NOR Flash với EEPROM ngoài, tập lệnh và thanh ghi chính của Micron N25Q128A, cơ chế xuất xung nhịp ra chân \sig{CCLK} qua \sig{STARTUPE2} trên kit Arty A7-35T, nguyên tắc thiết kế mạch đồng bộ, truyền thông UART và quy trình thiết kế trên Vivado/XSim.
+
+\section{Giao thức truyền thông nối tiếp SPI}
+
+\subsection{Các dây tín hiệu và vai trò Master--Slave}
+
+SPI (\textit{Serial Peripheral Interface}) là chuẩn giao tiếp nối tiếp đồng bộ, vừa gửi vừa nhận dữ liệu cùng lúc (\textit{full-duplex})~\cite{moto}. Trong mô hình này luôn có một bên điều khiển (\textit{master}) phát xung nhịp và một bên nhận lệnh (\textit{slave}). Ở đề tài này, FPGA đóng vai trò master, còn chip Flash ngoài đóng vai trò slave.
+
+Khi dùng chế độ 1 đường dữ liệu (SPI x1), hai bên chỉ cần bốn dây tín hiệu chính như trong Bảng~\ref{tab:spi_signals}. Vì chip Flash trên kit là loại QSPI nên hai chân phụ \sig{DQ2} (WP\#) và \sig{DQ3} (HOLD\#) được giữ cố định ở mức cao để không làm ngắt quá trình truyền.
+
+\begin{table}[htbp]
+\centering
+\caption{Các đường tín hiệu giao tiếp SPI x1 giữa FPGA và NOR Flash}\label{tab:spi_signals}
+\begin{tabularx}{\linewidth}{|l|l|c|Y|}
+\hline
+\textbf{Tín hiệu SPI} & \textbf{Chân Flash} & \textbf{Chiều} & \textbf{Chức năng} \\ \hline
+\sig{SCLK} & \sig{CCLK} & FPGA $\to$ Flash & Xung nhịp đồng bộ việc gửi và nhận từng bit \\ \hline
+\sig{MOSI} & \sig{DQ0} & FPGA $\to$ Flash & Gửi mã lệnh (opcode), địa chỉ và dữ liệu ghi \\ \hline
+\sig{MISO} & \sig{DQ1} & Flash $\to$ FPGA & Trả mã ID, thanh ghi trạng thái và dữ liệu đọc \\ \hline
+\sig{CS\#} & \sig{CS\#} & FPGA $\to$ Flash & Chọn chip (tích cực mức 0); giữ mức 0 suốt khung lệnh \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Bốn chế độ SPI và cách hoạt động của Mode 0}
+
+SPI có bốn chế độ hoạt động, phân biệt bằng mức nghỉ của xung nhịp (\sig{CPOL}) và thời điểm lấy mẫu dữ liệu (\sig{CPHA}), xem Bảng~\ref{tab:spi_modes}.
+
+\begin{table}[htbp]
+\centering
+\caption{Bốn chế độ hoạt động của giao thức SPI}\label{tab:spi_modes}
+\begin{tabularx}{\linewidth}{|c|c|c|Y|Y|}
+\hline
+\textbf{Mode} & \textbf{CPOL} & \textbf{CPHA} & \textbf{Mức nghỉ của SCLK} & \textbf{Thời điểm lấy mẫu / đổi bit} \\ \hline
+\textbf{0} & 0 & 0 & Mức thấp (0) & Lấy mẫu cạnh lên; đổi bit cạnh xuống \\ \hline
+1 & 0 & 1 & Mức thấp (0) & Lấy mẫu cạnh xuống; đổi bit cạnh lên \\ \hline
+2 & 1 & 0 & Mức cao (1) & Lấy mẫu cạnh xuống; đổi bit cạnh lên \\ \hline
+3 & 1 & 1 & Mức cao (1) & Lấy mẫu cạnh lên; đổi bit cạnh xuống \\ \hline
+\end{tabularx}
+\end{table}
+
+Đề tài chọn \textbf{SPI Mode 0} (\sig{CPOL=0}, \sig{CPHA=0}) và gửi bit cao trước (\textit{MSB first}), đúng theo tài liệu Micron N25Q128A~\cite{micron}. Hình~\ref{fig:spi_mode0} minh họa cách truyền một byte: đầu tiên master kéo \sig{CS\#} xuống 0 và đặt sẵn bit đầu tiên (\sig{b7}) lên \sig{MOSI}. Sau một khoảng chờ ngắn ($t_{\text{setup}}$), master phát 8 xung \sig{SCLK}. Ở mỗi cạnh lên, cả FPGA và Flash đều đọc bit; ở mỗi cạnh xuống, dữ liệu được đổi sang bit kế tiếp. Truyền xong 8 bit, master giữ \sig{CS\#} mức 0 thêm một khoảng nhỏ ($t_{\text{hold}}$) rồi mới kéo lên 1 để kết thúc.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=0.72cm,y=0.6cm,>=Latex]
+  \node[anchor=east,font=\small\bfseries] at (-0.3,4.2) {\sig{CS\#}};
+  \node[anchor=east,font=\small\bfseries] at (-0.3,2.5) {\sig{SCLK}};
+  \node[anchor=east,font=\small\bfseries] at (-0.3,0.8) {\sig{MOSI}};
+
+  \draw[line width=0.9pt,color=Accent] (0,4.7) -- (1.0,4.7) -- (1.1,3.7) -- (17.9,3.7) -- (18.0,4.7) -- (19.0,4.7);
+
+  \draw[line width=0.9pt,color=Accent] (0,2.0) -- (2.0,2.0);
+  \foreach \i in {0,...,7} {
+    \pgfmathsetmacro{\x}{2.0 + 2*\i}
+    \draw[line width=0.9pt,color=Accent] (\x,2.0) -- (\x,3.0) -- (\x+1.0,3.0) -- (\x+1.0,2.0) -- (\x+2.0,2.0);
+    \draw[dashed,color=black!65,line width=0.45pt] (\x,3.2) -- (\x,0.1);
+  }
+  \draw[line width=0.9pt,color=Accent] (18.0,2.0) -- (19.0,2.0);
+
+  \draw[line width=0.8pt,color=black!75] (0,1.2) -- (1.0,1.2);
+  \foreach \i/\b in {0/b7,1/b6,2/b5,3/b4,4/b3,5/b2,6/b1,7/b0} {
+    \pgfmathsetmacro{\xs}{1.0 + 2*\i}
+    \pgfmathsetmacro{\xe}{3.0 + 2*\i}
+    \draw[line width=0.8pt,color=black!75,fill=SoftAmber] (\xs,0.4) -- (\xs+0.15,1.2) -- (\xe-0.15,1.2) -- (\xe,0.4) -- (\xe-0.15,0.4) -- (\xs+0.15,0.4) -- cycle;
+    \draw[line width=0.8pt,color=black!75,fill=SoftAmber] (\xs,0.8) -- (\xs+0.15,1.2) -- (\xe-0.15,1.2) -- (\xe,0.8) -- (\xe-0.15,0.4) -- (\xs+0.15,0.4) -- cycle;
+    \node[font=\scriptsize\bfseries] at (\xs+1.0,0.8) {\b};
+  }
+  \draw[line width=0.8pt,color=black!75] (17.0,0.8) -- (19.0,0.8);
+
+  \node[font=\scriptsize,color=black!75] at (2.0,3.35) {Lấy mẫu};
+  \node[font=\scriptsize,color=Accent] at (1.5,5.0) {$t_{\text{setup}}$};
+  \node[font=\scriptsize,color=Accent] at (18.4,5.0) {$t_{\text{hold}}$};
+  \draw[<->,color=Accent,line width=0.5pt] (1.1,4.4) -- (2.0,4.4);
+  \draw[<->,color=Accent,line width=0.5pt] (17.0,4.4) -- (17.9,4.4);
+\end{tikzpicture}
+\caption{Dạng sóng truyền một byte theo chuẩn SPI Mode 0 (\sig{CPOL=0}, \sig{CPHA=0}, MSB trước)}\label{fig:spi_mode0}
+\end{figure}
+
+Vì SPI gửi và nhận cùng lúc nên trong lúc gửi mã lệnh và địa chỉ, dữ liệu trên dây \sig{MISO} sẽ bị bỏ qua. Mạch chỉ thu dữ liệu \sig{MISO} ở phần các byte dữ liệu phía sau.
+
+\subsection{Tạo xung nhịp SPI bằng xung cho phép (clock-enable)}
+
+Trong thiết kế FPGA, không nên dùng trực tiếp tín hiệu \sig{SCLK} chia tần làm xung nhịp cho các flip-flop bên trong vì dễ gây lệch pha (clock skew) và khó kiểm soát thời gian. Phương án chuẩn hơn là cho toàn bộ mạch chạy chung xung nhịp hệ thống $f_{\text{sys}} = 100$\,MHz, rồi dùng một bộ đếm tạo xung cho phép (\sig{tick}) sau mỗi $N_{\text{div}}$ chu kỳ. Mỗi lần có \sig{tick}, \sig{SCLK} đảo trạng thái một lần. Tần số SPI được tính theo công thức:
+\begin{equation}
+  f_{\text{SCLK}} = \frac{f_{\text{sys}}}{2 \cdot N_{\text{div}}}
+\end{equation}
+Với $f_{\text{sys}} = 100$\,MHz và $N_{\text{div}} = 50$, tần số SPI thu được là:
+\begin{equation}
+  f_{\text{SCLK}} = \frac{100\,\text{MHz}}{2 \times 50} = 1\,\text{MHz}
+\end{equation}
+Mỗi nửa chu kỳ dài $500$\,ns (một chu kỳ đầy đủ dài $1\,\mu\text{s}$). Tốc độ 1\,MHz đủ để quan sát giao tiếp, đồng thời tạo biên an toàn lớn cho việc đồng bộ tín hiệu \sig{MISO} qua hai flip-flop và kiểm thử trên bo mạch.
+
+\section{Bộ nhớ ngoài không mất dữ liệu: NOR Flash và EEPROM}
+
+\subsection{Điểm giống và khác giữa NOR Flash và EEPROM}
+
+Cả NOR Flash lẫn EEPROM đều là bộ nhớ không mất dữ liệu khi tắt nguồn và đều có dòng giao tiếp SPI. Tuy nhiên, cơ chế ghi và xóa của hai loại bộ nhớ này khác nhau đáng kể như tóm tắt ở Bảng~\ref{tab:flash_vs_eeprom}.
+
+\begin{table}[htbp]
+\centering
+\caption{So sánh ngắn giữa EEPROM SPI và NOR Flash SPI}\label{tab:flash_vs_eeprom}
+\begin{tabularx}{\linewidth}{|l|Y|Y|}
+\hline
+\textbf{Tiêu chí} & \textbf{EEPROM nối tiếp SPI} & \textbf{NOR Flash nối tiếp SPI (N25Q128A)} \\ \hline
+Dung lượng thường gặp & Nhỏ (vài Kbit đến vài Mbit) & Lớn (vài Mbit đến hàng Gbit; ở đây 128\,Mbit) \\ \hline
+Số bit địa chỉ & Thường 16 bit (loại lớn dùng 24 bit) & 24 bit (hoặc 32 bit với chip $>128$\,Mbit) \\ \hline
+Đơn vị ghi & Từng byte hoặc trang nhỏ (16--64 byte) & Theo trang (\textit{page program}, 256 byte) \\ \hline
+Đơn vị xóa & Tự động xóa trước khi ghi từng byte/trang & Phải tự xóa cả sector (64\,KiB) hoặc block \\ \hline
+Quy tắc đổi bit & Không cần người dùng bận tâm & Ghi chỉ đổi $1 \to 0$; xóa đưa toàn bộ về $1$ (\sig{0xFF}) \\ \hline
+Ứng dụng chính & Lưu thông số nhỏ, cài đặt hiệu chuẩn & Lưu bitstream FPGA, firmware, dữ liệu dung lượng lớn \\ \hline
+\end{tabularx}
+\end{table}
+
+Trên bo mạch Arty A7-35T có tích hợp sẵn chip NOR Flash Micron N25Q128A nên đề tài triển khai trực tiếp trên chip này (chưa có chip EEPROM ngoài để thử nghiệm phần cứng). Tuy nhiên, tầng truyền SPI (\sig{spi\_master} và \sig{spi\_transaction}) được thiết kế tách biệt nên có thể tái sử dụng cho EEPROM SPI khi điều chỉnh độ rộng địa chỉ và tập lệnh.
+
+\subsection{Vì sao NOR Flash chỉ ghi $1 \to 0$ và phải xóa trước?}
+
+Khi một ô nhớ NOR Flash vừa được xóa xong, mọi bit bên trong đều ở mức \sig{1} (giá trị \sig{0xFF}). Lệnh ghi (\textit{Page Program}) chỉ có thể kéo bit từ \sig{1} xuống \sig{0}, tức là kết quả lưu lại bằng phép AND giữa giá trị cũ ($d_{\text{old}}$) và giá trị muốn ghi ($d_{\text{new}}$). Muốn đưa bất kỳ bit nào từ \sig{0} trở lại \sig{1}, bắt buộc phải xóa cả sector chứa ô nhớ đó.
+
+Vì thế, chỉ ghi được trực tiếp không cần xóa nếu thỏa mãn:
+\begin{equation}
+  (d_{\text{old}} \mathbin{\&} d_{\text{new}}) = d_{\text{new}}
+\end{equation}
+Chẳng hạn, ghi \sig{0x0B} lên ô đang chứa \sig{0xFF} thì được vì $(\text{0xFF} \mathbin{\&} \text{0x0B}) = \text{0x0B}$. Ngược lại, ghi \sig{0xFF} đè lên \sig{0x0B} sẽ không được vì $(\text{0x0B} \mathbin{\&} \text{0xFF}) = \text{0x0B} \neq \text{0xFF}$. Do đó, bộ điều khiển phải đọc kiểm tra trước và báo lỗi nếu cần xóa, tuyệt đối không tự động xóa cả sector làm mất các dữ liệu khác nằm chung bên trong.
+
+\subsection{Cách chia đơn vị nhớ trong NOR Flash}
+
+Không gian nhớ 16\,MiB của chip được chia theo từng cấp như Bảng~\ref{tab:flash_units}. Riêng khi ghi trang, nếu ghi quá ranh giới 256 byte của page hiện tại thì chip sẽ tự quay vòng về đầu page đó và ghi đè lên dữ liệu cũ, nên mạch điều khiển phải chặn ngay lỗi này.
+
+\begin{table}[htbp]
+\centering
+\caption{Các đơn vị nhớ theo profile Micron N25Q128A}\label{tab:flash_units}
+\begin{tabularx}{\linewidth}{|l|l|Y|}
+\hline
+\textbf{Đơn vị} & \textbf{Kích thước} & \textbf{Lưu ý khi thao tác} \\ \hline
+Byte & 8 bit & Địa chỉ nhỏ nhất (24 bit phủ đủ 16\,MiB) \\ \hline
+Page & 256 byte & Không ghi vượt sang page kế tiếp \\ \hline
+Sector & 64\,KiB (256 page) & Đơn vị xóa nhỏ nhất được hỗ trợ (lệnh \sig{D8h}) \\ \hline
+Chip & 16\,MiB (256 sector) & Không dùng lệnh xóa toàn chip để bảo vệ dữ liệu khởi động \\ \hline
+\end{tabularx}
+\end{table}
+
+\section{Thông tin về bộ nhớ NOR Flash Micron N25Q128A 3\,V}
+
+\subsection{Tổng quan và cấu trúc lưu trữ của chip}
+
+Trên bo mạch Digilent Arty A7-35T có tích hợp sẵn một chip nhớ bất biến (tức là không bị mất dữ liệu khi tắt nguồn) thuộc dòng Micron N25Q128A hoạt động ở mức điện áp 3\,V~\cite{micron}. Tên gọi này cho biết chip có dung lượng tổng cộng 128\,Mbit, quy đổi sang byte là 16\,MiB (tương ứng khoảng 16,7 triệu byte). Vì dung lượng 16\,MiB bằng đúng $2^{24}$ byte nên mỗi ô nhớ bên trong chip được định vị bằng một địa chỉ dài 24 bit (3 byte), chạy liên tục từ \sig{0x000000} đến \sig{0xFFFFFF}.
+
+Trên thực tế, chip Flash này thường dùng để lưu tệp cấu hình khởi động cho FPGA cùng các dữ liệu cần giữ lâu dài. Thay vì đọc hoặc ghi rời rạc từng bit, nhà sản xuất chia nhỏ 16\,MiB thành 256 vùng lớn gọi là sector (mỗi sector rộng 64\,KiB), và mỗi sector lại gồm 256 trang nhỏ (mỗi trang rộng 256 byte). Cách chia này gắn liền với thao tác làm việc: khi muốn đọc dữ liệu, ta có thể đọc một byte bất kỳ hoặc đọc liền mạch nhiều byte; khi muốn ghi dữ liệu, ta ghi theo từng trang 256 byte và không được ghi tràn sang trang tiếp theo; còn khi muốn xóa dữ liệu để đưa các bit về mức 1, ta phải xóa cả một sector 64\,KiB.
+
+Khi mới cấp nguồn và hỏi thông tin nhận dạng, chip sẽ trả về một mã gồm 3 byte là \sig{20 BA 18}. Trong đó, byte đầu tiên (\sig{20h}) cho biết nhà sản xuất là Micron, byte thứ hai (\sig{BAh}) cho biết đây là dòng bộ nhớ 3\,V hỗ trợ nhiều đường dữ liệu, và byte thứ ba (\sig{18h}) cho biết dung lượng là 128\,Mbit. Tuy nhiên, mã 3 byte này chỉ đủ để xác định họ chip tương thích về dung lượng và tập lệnh cơ bản, chứ chưa cho biết chi tiết phiên bản vỏ chip, các bit khóa bảo vệ đang bật hay những vùng địa chỉ nào trên bo mạch đang chứa dữ liệu quan trọng.
+
+\subsection{Các lệnh giao tiếp một đường dữ liệu được sử dụng}
+
+Để làm việc với chip ở chế độ một đường dữ liệu (SPI x1), FPGA gửi xuống một byte mã lệnh (opcode) ở đầu mỗi khung giao tiếp. Tùy loại lệnh, sau byte mã lệnh có thể kèm theo 3 byte địa chỉ và các byte dữ liệu gửi đi hoặc đọc về. Toàn bộ quá trình gửi mã lệnh, địa chỉ và dữ liệu đều diễn ra trong một lần kéo chân chọn chip xuống mức thấp; khi kéo chân chọn chip trở lại mức cao, chip sẽ hiểu rằng khung lệnh vừa kết thúc và bắt đầu xử lý (hoặc trả về trạng thái nghỉ). Bảng~\ref{tab:opcodes} tóm tắt 7 lệnh được sử dụng trong đề tài.
+
+\begin{table}[htbp]
+\centering
+\caption{Tập lệnh giao tiếp một đường dữ liệu dùng cho Micron N25Q128A~\cite{micron}}\label{tab:opcodes}
+\begin{tabularx}{\linewidth}{|c|l|c|Y|}
+\hline
+\textbf{Mã lệnh} & \textbf{Tên lệnh} & \textbf{Địa chỉ} & \textbf{Cách thực hiện và ý nghĩa} \\ \hline
+\sig{9Fh} & Đọc mã định danh & Không & FPGA gửi mã lệnh rồi đọc về 3 byte mã nhận dạng (\sig{20 BA 18}) để biết đúng họ chip đang kết nối. \\ \hline
+\sig{05h} & Đọc thanh ghi trạng thái & Không & FPGA gửi mã lệnh rồi đọc về 1 byte để biết chip có đang bận hay đã mở khóa cho phép ghi chưa. \\ \hline
+\sig{70h} & Đọc thanh ghi cờ trạng thái & Không & FPGA gửi mã lệnh rồi đọc về 1 byte để biết quá trình ghi/xóa bên trong chip có gặp lỗi hay không. \\ \hline
+\sig{06h} & Cho phép ghi & Không & Chỉ gửi riêng 1 byte mã lệnh rồi kéo chân chọn chip lên cao để chip bật chốt cho phép ghi/xóa ở lệnh kế tiếp. \\ \hline
+\sig{03h} & Đọc dữ liệu & 3 byte & Gửi mã lệnh kèm địa chỉ 24 bit cần bắt đầu, sau đó đọc liên tiếp số byte mong muốn từ bộ nhớ. \\ \hline
+\sig{02h} & Ghi dữ liệu theo trang & 3 byte & Gửi mã lệnh kèm địa chỉ 24 bit và các byte dữ liệu mới cần ghi (chỉ có tác dụng khi trước đó đã gửi lệnh cho phép ghi). \\ \hline
+\sig{D8h} & Xóa một vùng 64\,KiB & 3 byte & Gửi mã lệnh kèm địa chỉ đầu của sector 64\,KiB cần xóa để đưa toàn bộ 65.536 byte bên trong về mức \sig{0xFF}. \\ \hline
+\end{tabularx}
+\end{table}
+
+Điểm quan trọng cần nhớ là mọi thao tác làm thay đổi nội dung bên trong bộ nhớ (gồm ghi trang và xóa sector) đều bắt buộc phải đi theo đúng hai bước: trước tiên gửi riêng lệnh cho phép ghi (\sig{06h}) trong một khung giao tiếp độc lập, kiểm tra thấy chip đã mở chốt cho phép ghi, rồi mới được gửi lệnh ghi (\sig{02h}) hoặc lệnh xóa (\sig{D8h}). Cách thiết kế hai bước này giúp hạn chế rủi ro khi có nhiễu điện bất ngờ trên đường truyền làm chip vô tình nhận nhầm thành lệnh ghi hoặc xóa. Ngoài ra, đề tài chủ động không sử dụng lệnh xóa toàn bộ chip để tránh nguy cơ xóa mất dữ liệu cấu hình của bo mạch.
+
+\subsection{Ý nghĩa của hai thanh ghi trạng thái bên trong chip}
+
+Để bộ điều khiển biết chính xác chip Flash đang ở trạng thái nào và có gặp lỗi hay không, thiết kế theo dõi hai thanh ghi nội bộ riêng biệt:
+
+\begin{itemize}
+  \item \textbf{Thanh ghi trạng thái chính (đọc bằng lệnh \sig{05h}):} Đây là thanh ghi cơ bản cho biết tình trạng làm việc tức thời của chip. Bit thấp nhất (bit 0) là cờ báo chip đang bận: khi chip đang tự thực hiện quá trình ghi trang hoặc xóa sector bên trong, bit này bằng 1 và chip sẽ không nhận các lệnh đọc/ghi dữ liệu khác; khi quá trình hoàn tất, bit này tự quay về 0. Bit tiếp theo (bit 1) là cờ cho phép ghi: bit này lên mức 1 sau khi chip nhận thành công lệnh cho phép ghi (\sig{06h}), và tự động xóa về 0 sau khi một lệnh ghi hoặc xóa kết thúc. Các bit cao hơn của thanh ghi này dùng để cài đặt khóa bảo vệ từng vùng nhớ trên chip.
+  \item \textbf{Thanh ghi cờ trạng thái (đọc bằng lệnh \sig{70h}):} Đây là thanh ghi bổ sung trên dòng Flash Micron để báo kết quả chi tiết hơn. Bit cao nhất (bit 7) bằng 1 khi mạch điều khiển ghi/xóa bên trong chip đã rảnh và sẵn sàng cho thao tác mới. Các bit từ bit 6 đến bit 1 dùng để báo các tình huống bất thường như đang tạm dừng thao tác xóa hoặc ghi, có lỗi xảy ra khi xóa, có lỗi xảy ra khi ghi dữ liệu, lỗi điện áp cấp hoặc thao tác bị chặn do vùng nhớ đang bật khóa bảo vệ. Khi chip hoạt động bình thường và không có bất kỳ lỗi nào, giá trị đọc được từ thanh ghi này sẽ là \sig{0x80} (chỉ có bit 7 bằng 1, tất cả các bit báo lỗi từ 6 đến 1 đều bằng 0).
+\end{itemize}
+
+Việc đọc cả hai thanh ghi trước và sau mỗi thao tác thay đổi dữ liệu giúp bộ điều khiển không bị nhầm lẫn giữa trường hợp chip đã làm xong thành công với trường hợp chip kết thúc nhưng thực tế bị từ chối hoặc gặp lỗi ghi/xóa.
+
+\subsection{Các mốc thời gian hoạt động theo tài liệu kỹ thuật}
+
+Các thao tác bên trong bộ nhớ Flash không xảy ra tức thì mà cần một khoảng thời gian nhất định để ổn định điện áp hoặc nạp/xả điện tích trong các ô nhớ. Bảng~\ref{tab:timing_profile} liệt kê những mốc thời gian quan trọng trích từ tài liệu kỹ thuật Micron N25Q128A Rev.~T~\cite{micron} và cách bộ điều khiển trong đề tài chọn khoảng chờ dư an toàn tương ứng khi chạy ở xung nhịp hệ thống 100\,MHz.
+
+\begin{table}[htbp]
+\centering
+\caption{Đối chiếu thời gian theo tài liệu N25Q128A và khoảng chờ chọn trong mạch}\label{tab:timing_profile}
+\begin{tabularx}{\linewidth}{|l|Y|Y|}
+\hline
+\textbf{Hạng mục thời gian} & \textbf{Mức theo tài liệu Micron} & \textbf{Khoảng chờ chọn trong thiết kế (100\,MHz)} \\ \hline
+Chờ ổn định sau khi cấp nguồn & Tối đa $150\,\mu\text{s}$ trước khi sẵn sàng nhận lệnh & Chờ 10\,ms (1.000.000 chu kỳ) sau khi FPGA khởi động xong để nguồn thật sự ổn định. \\ \hline
+Thời gian ghi một trang & Tối đa 5\,ms cho mỗi lần ghi trang & Đặt giới hạn chờ tối đa 20\,ms (2.000.000 chu kỳ), bao gồm cả thời gian gửi lệnh qua dây. \\ \hline
+Thời gian xóa một sector 64\,KiB & Tối đa 3\,s cho mỗi lần xóa & Đặt giới hạn chờ tối đa 5\,s (500.000.000 chu kỳ) để giảm nguy cơ cắt ngang trong lúc chip đang xóa bình thường. \\ \hline
+Khoảng nghỉ khi nhả chân chọn chip & Tối thiểu 20\,ns (sau lệnh đọc) hoặc 50\,ns (sau lệnh khác) & Luôn giữ chân chọn chip ở mức cao tối thiểu 500\,ns giữa hai khung lệnh liên tiếp. \\ \hline
+Độ trễ dữ liệu trên dây SPI & Thời gian thiết lập 2\,ns, thời gian giữ 3\,ns, trễ ngõ ra tối đa 7\,ns & Dùng nửa chu kỳ xung nhịp SPI dài 500\,ns kết hợp mạch đồng bộ dữ liệu nhận về bằng hai flip-flop. \\ \hline
+\end{tabularx}
+\end{table}
+
+Nhìn vào bảng trên có thể thấy mọi khoảng thời gian mà bộ điều khiển tạo ra đều rộng hơn nhiều so với yêu cầu tối thiểu của nhà sản xuất. Cách chọn này đánh đổi một phần tốc độ tối đa để tăng tính ổn định và độ tin cậy trong quá trình phát triển, kiểm thử và đo đạc trên bo mạch FPGA.
+
+\section{Kit FPGA Arty A7-35T và khối STARTUPE2}
+
+\subsection{Các phần cứng dùng trên kit}
+
+Đề tài chạy trên bo mạch Digilent Arty A7-35T có chip FPGA Xilinx Artix-7 \sig{xc7a35ticsg324-1L}~\cite{ds180,arty}. Mọi chức năng điều khiển Flash, đọc nút nhấn, bật LED và gửi UART đều làm trực tiếp bằng mạch số, không dùng vi xử lý mềm. Bảng~\ref{tab:arty_parts} liệt kê các linh kiện sử dụng.
+
+\begin{table}[htbp]
+\centering
+\caption{Các thành phần trên kit Arty A7-35T dùng trong đề tài}\label{tab:arty_parts}
+\begin{tabularx}{\linewidth}{|l|Y|}
+\hline
+\textbf{Thành phần} & \textbf{Thông số hoặc công dụng} \\ \hline
+FPGA & Xilinx Artix-7, \sig{xc7a35ticsg324-1L} \\ \hline
+Xung nhịp chính & 100\,MHz tại chân \sig{E3} \\ \hline
+Nút \sig{CK\_RST} & Reset toàn mạch, tích cực mức thấp tại chân \sig{C2} \\ \hline
+Chip Flash ngoài & Micron N25Q128A 128\,Mbit, nối qua bus QSPI và chân \sig{CCLK} \\ \hline
+Nút, công tắc, LED & 4 công tắc (\sig{SW[3:0]}), 4 nút (\sig{BTN[3:0]}), 4 LED đơn, 1 LED RGB \\ \hline
+Cầu USB--UART & Chân truyền \sig{UART\_TX} (\sig{D10}) gửi báo cáo về máy tính \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Vì sao phải dùng STARTUPE2 để phát xung nhịp CCLK?}
+
+Trên dòng FPGA Xilinx 7-Series~\cite{ug470}, chân \sig{CCLK} (chân vật lý \sig{L16}) là chân chuyên dùng để nạp cấu hình khi mới bật nguồn. Vì vậy, ta không thể gán nó làm chân ra thông thường trong tệp XDC mà phải gọi khối có sẵn \sig{STARTUPE2} của Xilinx như trong Hình~\ref{fig:startupe2}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=12mm and 14mm]
+  \node[ipbox,minimum width=32mm,minimum height=18mm] (ctrl) {\sig{flash\_controller}\\\footnotesize FSM \& SPI Master};
+  \node[tealbox,right=20mm of ctrl,minimum width=32mm,minimum height=18mm] (st) {\sig{STARTUPE2}\\\footnotesize Primitive 7-Series};
+  \node[amberbox,right=20mm of st,minimum width=28mm,minimum height=18mm] (fl) {NOR Flash\\\footnotesize N25Q128A};
+
+  \draw[arr] ($(ctrl.east)+(0,5mm)$) -- node[above,font=\scriptsize]{\sig{USRCCLKO}} ($(st.west)+(0,5mm)$);
+  \draw[arr] ($(st.west)+(0,-5mm)$) -- node[below,font=\scriptsize]{\sig{EOS} (2 FF)} ($(ctrl.east)+(0,-5mm)$);
+  \draw[arr] (st.east) -- node[above,font=\scriptsize]{\sig{CCLK}} node[below,font=\scriptsize]{(chân chuyên dụng)} (fl.west);
+
+  \draw[arr] (ctrl.south) -- ++(0,-6mm) -| node[pos=0.25,below,font=\scriptsize]{\sig{CS\# (L13)}, \sig{DQ0 (K17)}, \sig{DQ1 (K18)}, \sig{DQ2/3 = 1}} (fl.south);
+\end{tikzpicture}
+\caption{Cách xuất xung nhịp \sig{SCLK} ra chân \sig{CCLK} qua khối \sig{STARTUPE2}}\label{fig:startupe2}
+\end{figure}
+
+Khi kéo chân \sig{USRCCLKTS=0}, xung nhịp đưa vào \sig{USRCCLKO} sẽ được chuyển ra chân \sig{CCLK}. Theo tài liệu UG470~\cite{ug470}, mạch cần chờ tín hiệu \sig{EOS} (báo FPGA đã khởi động xong) lên mức 1 và phát trước \textbf{3 chu kỳ đầu} để chuyển hẳn quyền điều khiển xung nhịp. Để chắc chắn chip Flash đã sẵn sàng, thiết kế giữ \sig{CS\#} mức cao, chờ ổn định nguồn, phát 3 chu kỳ chuyển giao rồi phát thêm 8 chu kỳ nghỉ trước khi gửi lệnh đầu tiên. Lưu ý rằng việc chuyển giao này chỉ diễn ra một lần mỗi lần nạp cấu hình FPGA; nhấn reset logic không làm lại bước chuyển giao đó.
+
+\section{Thiết kế mạch đồng bộ và máy trạng thái (FSM)}
+
+\subsection{Nguyên tắc đồng bộ và chống nhiễu tín hiệu vào}
+
+Mọi thanh ghi trong đề tài đều cập nhật theo cạnh lên của một xung nhịp duy nhất \sig{sys\_clk} 100\,MHz bằng phép gán không chặn (\sig{<=})~\cite{wolf,harris}. Tín hiệu reset \sig{reset\_n} đi qua khối \sig{reset\_sync} để nhả reset đồng bộ theo cạnh lên xung nhịp.
+
+Các tín hiệu đi từ bên ngoài vào như nút nhấn (\sig{BTN}), công tắc (\sig{SW}), tín hiệu \sig{EOS} và dữ liệu \sig{MISO} từ Flash không đồng bộ sẵn với \sig{sys\_clk}. Nếu sử dụng trực tiếp có thể xảy ra trạng thái lơ lửng (\textit{metastability}), nên tất cả đều được đưa qua hai flip-flop mắc nối tiếp gắn thuộc tính \sig{(* ASYNC\_REG = "TRUE" *)}. Riêng với \sig{MISO}, khoảng thời gian nửa chu kỳ \sig{SCLK} là 500\,ns (50 chu kỳ 100\,MHz) đủ lớn để dữ liệu ổn định qua hai tầng đồng bộ trước khi lấy mẫu.
+
+\subsection{Máy trạng thái hữu hạn (FSM)}
+
+Vì các lệnh làm việc với Flash có nhiều bước nối tiếp (khởi động $\to$ đọc ID $\to$ kiểm tra cờ $\to$ ghi/xóa $\to$ chờ bận $\to$ đọc lại kiểm tra), cách viết mạch rõ ràng nhất là dùng máy trạng thái hữu hạn (FSM). Mỗi trạng thái chỉ làm một việc cụ thể, kèm bộ đếm timeout để mạch không bị treo nếu Flash không trả lời hoặc đứt dây \sig{MISO}.
+
+\subsection{Phân tích thời gian: setup, hold và slack}
+
+Khi tổng hợp lên FPGA~\cite{vivado}, dữ liệu vào chân D của flip-flop phải đứng yên đủ sớm trước cạnh xung nhịp ($t_{\text{setup}}$) và giữ nguyên đủ lâu sau cạnh xung nhịp ($t_{\text{hold}}$). Độ dư thời gian được tính đơn giản bằng:
+\begin{align}
+  \text{Setup slack} &= T_{\text{clk}} - (t_{\text{clk}\to q} + t_{\text{logic}} + t_{\text{route}} + t_{\text{setup}}) \\
+  \text{Hold slack}  &= t_{\text{clk}\to q} + t_{\text{logic}} + t_{\text{route}} - t_{\text{hold}}
+\end{align}
+Trong báo cáo timing của Vivado, ta chỉ cần đảm bảo \sig{WNS} (setup slack nhỏ nhất) và \sig{WHS} (hold slack nhỏ nhất) đều không âm ($\ge 0$), tức \sig{TNS = THS = 0}.
+
+\section{Truyền thông UART}
+
+UART được dùng để gửi báo cáo kết quả dạng chữ từ FPGA lên máy tính qua cổng USB--UART trên kit. Mạch chỉ dùng chiều gửi (\sig{UART\_TX}, chân \sig{D10}) với cấu hình quen thuộc \textbf{8N1}: 1 bit bắt đầu (mức 0), 8 bit dữ liệu (gửi bit thấp trước), không bit kiểm tra chẵn lẻ và 1 bit kết thúc (mức 1), tức 10 bit cho mỗi byte.
+
+Ở tốc độ $115200$\,baud với clock hệ thống $100$\,MHz, số chu kỳ cho mỗi bit là:
+\begin{equation}
+  \text{DIV} = \left\lfloor \frac{100\,000\,000 + 115200/2}{115200} \right\rfloor = 868
+\end{equation}
+Thời gian gửi một byte và tốc độ tối đa lý tưởng là:
+\begin{align}
+  t_{\text{byte}} &= \frac{10}{115200} \approx 86{,}8\,\mu\text{s} \\
+  R_{\text{UART}} &= \frac{115200}{10} = 11\,520\,\text{byte/s}
+\end{align}
+
+\section{Quy trình thiết kế trên Vivado/XSim}
+
+Quy trình gồm các bước từ viết mã Verilog, mô phỏng, tổng hợp, triển khai cho đến nạp kiểm thử chế độ khóa trên kit được tóm tắt ở Hình~\ref{fig:design_flow}, thực hiện bằng bộ công cụ AMD/Xilinx Vivado 2025.2~\cite{vivado,ug900}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=6mm and 7mm]
+  \node[box,minimum width=24mm] (rtl) {Mã nguồn\\Verilog RTL};
+  \node[box,minimum width=24mm,right=of rtl] (sim) {Mô phỏng\\Vivado XSim};
+  \node[box,minimum width=24mm,right=of sim] (synth) {Tổng hợp\\(Synthesis)};
+  \node[box,minimum width=24mm,right=of synth] (impl) {Triển khai\\(Impl + Route)};
+
+  \node[tealbox,minimum width=24mm,below=9mm of impl] (rpt) {Timing, DRC\\Utilization};
+  \node[tealbox,minimum width=24mm,left=of rpt] (bit) {Tạo tệp\\\sig{top.bit}};
+  \node[ipbox,minimum width=24mm,left=of bit] (jtag) {Nạp SRAM\\qua JTAG};
+  \node[amberbox,minimum width=24mm,left=of jtag] (uart) {Thu UART\\kiểm tra};
+
+  \draw[arr] (rtl) -- (sim);
+  \draw[arr] (sim) -- (synth);
+  \draw[arr] (synth) -- (impl);
+  \draw[arr] (impl) -- (rpt);
+  \draw[arr] (rpt) -- (bit);
+  \draw[arr] (bit) -- (jtag);
+  \draw[arr] (jtag) -- (uart);
+\end{tikzpicture}
+\caption{Quy trình thực hiện bộ điều khiển SPI Flash từ RTL đến chạy trên kit}\label{fig:design_flow}
+\end{figure}

@@ -1,0 +1,300 @@
+\chapter{THIẾT KẾ VÀ TRIỂN KHAI SẢN PHẨM}
+
+Chương này trình bày quá trình hiện thực bộ điều khiển SPI đọc/ghi NOR Flash ngoài trên Vivado 2025.2, gồm giải thích nguyên lý hoạt động bên trong từng khối, sơ đồ RTL, bảng gán chân FPGA, ảnh chụp mô phỏng của cả 6 testbench trên XSim, kết quả tổng hợp/triển khai và kết quả kiểm thử thực tế qua UART trên kit Arty A7-35T.
+
+\section{Công cụ và thiết bị sử dụng}
+
+Các phần mềm và thiết bị được dùng trong đề tài được tóm tắt trong Bảng~\ref{tab:tools}.
+
+\begin{table}[htbp]
+\centering
+\caption{Công cụ và thiết bị sử dụng trong đề tài}\label{tab:tools}
+\begin{tabularx}{\linewidth}{|l|Y|}
+\hline
+\textbf{Công cụ / Thiết bị} & \textbf{Phiên bản hoặc công dụng} \\ \hline
+AMD/Xilinx Vivado & 2025.2 (SW Build 6299465) -- viết RTL, tổng hợp, triển khai, tạo bitstream \\ \hline
+Vivado XSim & 2025.2 -- chạy mô phỏng 6 testbench tự kiểm tra \\ \hline
+Kit FPGA & Digilent Arty A7-35T (\sig{xc7a35ticsg324-1L}), Flash Micron N25Q128A \\ \hline
+Cáp kết nối & Cáp micro-USB (dùng chung JTAG và UART 115200 8N1) \\ \hline
+Python & Kiểm tra tự động bảng chân (\sig{verify\_pin\_mapping.py}) và thu log UART \\ \hline
+Hệ điều hành & Windows \\ \hline
+\end{tabularx}
+\end{table}
+
+\section{Thiết kế logic các khối chính và gán chân trên Vivado}
+
+\subsection{Nguyên lý hoạt động của khối gửi/nhận 1 byte (\sig{spi\_master})}
+
+Khối \sig{spi\_master} đảm nhiệm đúng một việc là gửi đi 1 byte (8 bit) và đồng thời nhận về 1 byte (8 bit) theo chuẩn SPI Mode 0, gửi bit cao trước. Quá trình xử lý bên trong gồm bốn bước lặp lại:
+
+\begin{enumerate}
+  \item \textbf{Trạng thái nghỉ và chờ lệnh:} Khi không có giao dịch nào đang chạy (\sig{busy=0}), xung nhịp \sig{sclk} được giữ ở mức thấp. Mọi tín hiệu đến từ dây dữ liệu nhận (\sig{miso}) luôn đi qua hai thanh ghi nối tiếp (\sig{miso\_sync}) để đồng bộ vào xung nhịp hệ thống 100\,MHz, tránh hiện tượng nhiễu hoặc lơ lửng trạng thái.
+  \item \textbf{Bắt đầu gửi byte mới:} Khi nhận được xung \sig{start}, khối bật cờ bận (\sig{busy=1}), nạp byte cần gửi vào thanh ghi dịch phát, đặt sẵn bit cao nhất (bit 7) ra chân \sig{mosi} và khởi tạo bộ đếm vị trí bit ở giá trị 7.
+  \item \textbf{Tạo xung nhịp và dịch bit:} Bộ chia \sig{clock\_enable} phát một xung cho phép sau mỗi \sig{HALF\_DIV} chu kỳ 100\,MHz (mặc định là 50 chu kỳ, tương đương nửa chu kỳ SPI dài 500\,ns hay tốc độ 1\,MHz). Ở lần cho phép đầu tiên của mỗi bit, \sig{sclk} kéo lên mức cao và khối lấy mẫu bit đã đồng bộ từ \sig{miso\_sync} đưa vào thanh ghi dịch nhận. Ở lần cho phép kế tiếp, \sig{sclk} kéo xuống mức thấp.
+  \item \textbf{Kết thúc hoặc chuyển bit tiếp theo:} Tại cạnh xuống của \sig{sclk}, nếu bộ đếm bit chưa về 0 thì khối giảm bộ đếm đi 1, dịch thanh ghi phát sang trái để đưa bit tiếp theo ra \sig{mosi}. Khi đã phát xong bit cuối cùng (bit 0), khối hạ cờ bận, chốt byte nhận được ra \sig{rx\_data} và phát một xung \sig{done} báo cho tầng trên biết đã truyền xong trọn 1 byte.
+\end{enumerate}
+
+\subsection{Nguyên lý hoạt động của khối quản lý khung giao dịch (\sig{spi\_transaction})}
+
+Một lệnh làm việc với Flash thường gồm nhiều byte liên tiếp (ví dụ: 1 byte mã lệnh + 3 byte địa chỉ + nhiều byte dữ liệu). Nếu chỉ gọi \sig{spi\_master} rời rạc thì chân chọn chip có thể bị kéo lên sai thời điểm. Vì vậy, khối \sig{spi\_transaction} được đặt bọc bên ngoài để điều khiển toàn bộ khung giao dịch bằng một máy trạng thái gồm 6 bước:
+
+\begin{itemize}
+  \item \textbf{\sig{IDLE} (chờ lệnh):} Chân chọn chip giữ ở mức cao (không chọn chip). Khi tầng trên gửi xung \sig{start}, khối tính tổng số byte cần truyền: bằng độ dài dữ liệu cộng 1 (nếu lệnh không kèm địa chỉ) hoặc cộng 4 (nếu có kèm 3 byte địa chỉ), rồi kéo chân chọn chip xuống mức thấp và đặt bộ đếm thời gian chờ thiết lập.
+  \item \textbf{\sig{SETUP} (chờ ổn định trước khi phát xung):} Giữ chân chọn chip mức thấp trong tối thiểu \sig{HALF\_DIV} chu kỳ (500\,ns trên phần cứng) trước khi cạnh lên xung nhịp đầu tiên xuất hiện, đảm bảo chip Flash kịp nhận biết mình đã được chọn.
+  \item \textbf{\sig{LAUNCH} (chọn byte và phát):} Khối tự chọn đúng byte cần đưa ra đường truyền dựa trên chỉ số byte hiện tại (\sig{index}): byte 0 là mã lệnh; nếu có địa chỉ thì các byte 1, 2, 3 lần lượt là byte cao, byte giữa và byte thấp của địa chỉ 24 bit; các byte sau là dữ liệu ghi (nếu đang gửi) hoặc \sig{0xFF} (nếu đang đọc). Sau đó khối kích xung \sig{byte\_start} để \sig{spi\_master} gửi đi.
+  \item \textbf{\sig{WAIT\_BYTE} (chờ xong 1 byte):} Chờ \sig{spi\_master} báo \sig{byte\_done}. Nếu byte hiện tại nằm sau phần mã lệnh/địa chỉ, khối bật tín hiệu \sig{rx\_valid} kèm giá trị byte nhận được và vị trí tương ứng để tầng trên thu về; các byte nhận trong lúc gửi mã lệnh hoặc địa chỉ được bỏ qua. Nếu chưa hết khung, khối tăng chỉ số byte và quay về \sig{LAUNCH}; nếu đã gửi đủ, khối chuyển sang bước giữ chân chọn chip.
+  \item \textbf{\sig{HOLD} (giữ sau byte cuối):} Giữ chân chọn chip mức thấp thêm tối thiểu \sig{HALF\_DIV} chu kỳ sau xung nhịp cuối cùng trước khi kéo chân chọn chip trở lại mức cao.
+  \item \textbf{\sig{GAP} (khoảng nghỉ giữa hai lệnh):} Giữ chân chọn chip mức cao thêm tối thiểu \sig{HALF\_DIV} chu kỳ để đáp ứng thời gian nghỉ tối thiểu của chip Flash, rồi mới hạ cờ bận và báo hoàn tất (\sig{done=1}).
+\end{itemize}
+
+\subsection{Khởi động chân xung nhịp qua \sig{STARTUPE2}}
+
+Hai khối \sig{flash\_startup} và \sig{startup\_wrapper} phối hợp để đảm bảo chip Flash và bộ chuyển mạch chân cấu hình của FPGA đều sẵn sàng trước khi gửi lệnh đầu tiên:
+
+\begin{itemize}
+  \item \textbf{Khối \sig{startup\_wrapper}:} Dùng tham số \sig{SIMULATION} để tách rõ hai chế độ. Khi chạy phần cứng thật (\sig{SIMULATION=0}), khối gọi trực tiếp nguyên thủy \sig{STARTUPE2} của dòng Xilinx 7-Series, đặt chân điều khiển ba trạng thái \sig{USRCCLKTS=0} để nối xung nhịp do mạch tạo ra (\sig{user\_sclk}) thẳng tới chân cấu hình \sig{CCLK} bên ngoài. Khi chạy mô phỏng (\sig{SIMULATION=1}), khối dùng một mạch nhỏ tạo tín hiệu hoàn tất cấu hình \sig{EOS} sau 11 chu kỳ và chỉ cho phép xung nhịp đi ra ngoài sau khi đã nhận đủ 3 chu kỳ chuyển giao đầu tiên (sự kiện chuyển giao này không bị xóa khi reset mạch logic, giống hệt hành vi thật của FPGA).
+  \item \textbf{Khối \sig{flash\_startup}:} Sau khi nhận tín hiệu \sig{EOS} đã được đồng bộ hai tầng vào xung nhịp 100\,MHz, khối giữ chân chọn chip ở mức cao rồi đếm chờ đủ 10\,ms (\sig{POWER\_UP\_CYCLES}) để nguồn điện trên bo mạch hoàn toàn ổn định. Tiếp theo, khối phát đúng 22 cạnh chuyển mức (tương ứng 11 chu kỳ xung nhịp đầy đủ): 3 chu kỳ đầu dùng để chuyển giao quyền điều khiển chân \sig{CCLK} cho mạch người dùng, 8 chu kỳ còn lại đóng vai trò xung nhịp nghỉ giúp chip Flash sẵn sàng. Hoàn tất 11 chu kỳ này, cờ \sig{complete} bật lên mức 1 và giao lại quyền điều khiển xung nhịp cho tầng giao dịch SPI.
+\end{itemize}
+
+\subsection{Logic kiểm tra an toàn và điều phối trong \sig{flash\_controller}}
+
+\sig{flash\_controller} là khối trung tâm điều phối toàn bộ hoạt động bằng một máy trạng thái hữu hạn. Trước khi cho phép bất kỳ lệnh nào đi xuống dây SPI, khối lần lượt kiểm tra theo thứ tự ưu tiên sau:
+
+\begin{enumerate}
+  \item \textbf{Khởi động và nhận diện:} Ngay khi \sig{flash\_startup} hoàn tất, khối tự động đọc mã định danh 3 byte (\sig{9Fh}). Nếu mã trả về khác \sig{20 BA 18}, khối giữ cờ sẵn sàng ở mức 0 và báo lỗi sai chip. Nếu đúng mã, khối đọc thanh ghi trạng thái (\sig{05h}) --- nếu chip vẫn đang bận thì lặp lại việc kiểm tra kèm giới hạn thời gian --- rồi đọc thanh ghi cờ trạng thái (\sig{70h}) để chắc chắn bit 7 bằng 1 và không có bit báo lỗi nào bật. Chỉ khi tất cả đều sạch, cờ sẵn sàng mới lên mức 1.
+  \item \textbf{Khóa ghi/xóa và kiểm tra vùng nhớ:} Khi người dùng gửi một yêu cầu mới ở trạng thái chờ, khối chốt lại toàn bộ loại lệnh, địa chỉ, độ dài và dữ liệu ghi. Nếu là lệnh ghi hoặc xóa mà tham số tổng hợp \sig{WRITE\_ENABLE} đang bằng 0 (bản khóa mặc định), khối lập tức từ chối và báo lỗi bị khóa. Tiếp đó, khối dùng phép cộng mở rộng 25--26 bit (để tránh tràn số ở cuối vùng nhớ 16\,MiB) nhằm chặn mọi địa chỉ vượt dung lượng, độ dài bằng 0, địa chỉ nằm ngoài cửa sổ thử nghiệm \sig{[0xFD0000, 0xFE0000)} (với lệnh ghi/xóa), lệnh ghi vượt quá 16 byte hoặc tràn sang trang 256 byte kế tiếp, và lệnh xóa không canh đúng đầu sector 64\,KiB.
+  \item \textbf{Kiểm tra điều kiện bit $1 \to 0$ trước khi ghi:} Với lệnh ghi trang, khối tự đọc lại đúng những byte cũ tại địa chỉ định ghi. Với từng byte, nếu phép toán AND giữa dữ liệu cũ và dữ liệu mới khác với dữ liệu mới (nghĩa là có ít nhất một bit cần đổi từ 0 lên 1), khối bật cờ cần xóa (\sig{needs\_erase}), hủy lệnh ghi và báo lỗi chứ tuyệt đối không tự động xóa cả sector.
+  \item \textbf{Ghi/xóa có giám sát và đọc lại đối chiếu:} Nếu mọi điều kiện đều hợp lệ, khối kiểm tra thanh ghi cờ sạch lỗi, gửi lệnh cho phép ghi (\sig{06h}), đọc xác nhận cờ cho phép ghi đã lên 1 rồi mới phát lệnh ghi (\sig{02h}) hoặc xóa (\sig{D8h}). Trong khi chờ cờ báo bận hạ về 0, bộ đếm thời gian chạy liên tục để báo lỗi timeout nếu quá hạn. Sau khi chip báo xong, khối kiểm tra cờ cho phép ghi đã tắt về 0, đọc lại thanh ghi cờ không có lỗi, rồi tự động đọc lại toàn bộ dữ liệu vừa ghi (hoặc toàn bộ 65.536 byte của sector vừa xóa để chắc chắn mọi byte đều là \sig{0xFF}). Nếu phát hiện bất kỳ byte nào sai lệch, khối bật cờ \sig{mismatch} và trả về lỗi xác minh thay vì báo thành công.
+\end{enumerate}
+
+\subsection{Sơ đồ RTL và cấu trúc phân cấp trong Vivado}
+
+Hình~\ref{fig:rtl_schematic} là ảnh chụp cửa sổ \textit{Netlist} và \textit{Schematic} của thiết kế \sig{top} sau khi mở trên Vivado 2025.2. Cột bên trái cho thấy rõ cây phân cấp gồm 4 khối lọc dội phím (\sig{buttons[0..3].filter}), bộ điều khiển chính \sig{flash (flash\_controller)} chứa \sig{startup} và \sig{transaction}, khối đèn \sig{indicator}, khối báo cáo \sig{reporter (uart\_report)}, khối reset \sig{resetter} và khối giao tiếp chân xung nhịp \sig{startup\_io (startup\_wrapper)}. Thiết kế ở mức này có 184 cells, 23 cổng I/O và 357 nets.
+
+\anh{vivado_rtl_schematic.png}{0.96}{Cấu trúc phân cấp và sơ đồ Schematic mức RTL của thiết kế \sig{top} trong Vivado 2025.2}{fig:rtl_schematic}
+
+\subsection{Gán chân tín hiệu trên FPGA Arty A7-35T}
+
+Toàn bộ 23 chân tín hiệu khai báo trong \sig{constraints/arty\_a7\_35t.xdc} đã được đối chiếu tự động bằng kịch bản \sig{verify\_pin\_mapping.py} với tệp \sig{Arty-A7-35-Master.xdc} chính thức của Digilent~\cite{arty}. Kết quả đạt \textbf{23/23 chân khớp}, không trùng chân, không gán \sig{L16} làm GPIO và chỉ có một lệnh \sig{create\_clock} duy nhất cho \sig{CLK100MHZ}. Danh sách chi tiết xem Bảng~\ref{tab:pinout}.
+
+\begin{table}[htbp]
+\centering
+\caption{Bảng gán chân FPGA Arty A7-35T (23/23 chân khớp Master XDC)}\label{tab:pinout}
+\small
+\begin{tabularx}{\linewidth}{|l|c|Y||l|c|Y|}
+\hline
+\textbf{Tín hiệu} & \textbf{Chân} & \textbf{Chức năng} & \textbf{Tín hiệu} & \textbf{Chân} & \textbf{Chức năng} \\ \hline
+\sig{CLK100MHZ} & \sig{E3} & Xung nhịp 100\,MHz & \sig{BTN[0]} & \sig{D9} & Nhận diện lại (\sig{OP\_ID}) \\ \hline
+\sig{RESET\_N} & \sig{C2} & Reset mức thấp & \sig{BTN[1]} & \sig{C9} & Yêu cầu xóa sector \\ \hline
+\sig{QSPI\_CS\_N} & \sig{L13} & Chọn chip Flash & \sig{BTN[2]} & \sig{B9} & Yêu cầu ghi \sig{\{4'b0, SW\}} \\ \hline
+\sig{QSPI\_DQ[0]} & \sig{K17} & \sig{MOSI} (ngõ ra) & \sig{BTN[3]} & \sig{B8} & Đọc \sig{0xFD0000} \\ \hline
+\sig{QSPI\_DQ[1]} & \sig{K18} & \sig{MISO} (ngõ vào) & \sig{LED[0]} & \sig{H5} & Bit 0 dữ liệu/trạng thái \\ \hline
+\sig{QSPI\_DQ[2]} & \sig{L14} & Giữ mức cao (WP\#) & \sig{LED[1]} & \sig{J5} & Bit 1 dữ liệu/trạng thái \\ \hline
+\sig{QSPI\_DQ[3]} & \sig{M14} & Giữ mức cao (HOLD\#) & \sig{LED[2]} & \sig{T9} & Bit 2 dữ liệu/trạng thái \\ \hline
+\sig{SW[0]} & \sig{A8} & Bit 0 dữ liệu ghi mẫu & \sig{LED[3]} & \sig{T10} & Bit 3 dữ liệu/trạng thái \\ \hline
+\sig{SW[1]} & \sig{C11} & Bit 1 dữ liệu ghi mẫu & \sig{RGB\_R} & \sig{G6} & Báo lỗi (đỏ) \\ \hline
+\sig{SW[2]} & \sig{C10} & Bit 2 dữ liệu ghi mẫu & \sig{RGB\_G} & \sig{F6} & Báo sẵn sàng (xanh lá) \\ \hline
+\sig{SW[3]} & \sig{A10} & Bit 3 dữ liệu ghi mẫu & \sig{RGB\_B} & \sig{E1} & Báo bận (xanh dương) \\ \hline
+\sig{UART\_TX} & \sig{D10} & Truyền UART 115200 & -- & -- & (\sig{CCLK} qua \sig{STARTUPE2}) \\ \hline
+\end{tabularx}
+\end{table}
+
+\section{Kết quả mô phỏng hành vi trên Vivado/XSim}
+
+\subsection{Môi trường mô phỏng và mô hình Flash độc lập}
+
+Sáu testbench tự kiểm tra (\sig{tb\_spi\_master}, \sig{tb\_uart\_tx}, \sig{tb\_flash\_model}, \sig{tb\_flash\_controller}, \sig{tb\_top} và \sig{tb\_jtag\_scan}) được chạy trên Vivado/XSim 2025.2 (đợt regression \sig{20261226\_104833}). Mô hình \sig{flash\_model.v} được viết riêng, không dùng chung tệp cấu hình của DUT, có trễ ngõ ra \sig{MISO} 7\,ns, mô phỏng đúng cơ chế \sig{WEL}/\sig{WIP}, phép ghi AND $1 \to 0$, xóa đủ sector 64\,KiB, cờ lỗi \sig{FSR} và giữ nguyên dữ liệu khi reset bộ điều khiển.
+
+\subsection{Dạng sóng mô phỏng từng testbench}
+
+Hình~\ref{fig:xsim_spi} là kết quả mô phỏng \sig{tb\_spi\_master}. Dạng sóng cho thấy mạch phát đủ 8 xung nhịp \sig{sclk} ở 1\,MHz khi \sig{busy=1}, truyền byte \sig{tx\_data=a5} (bit cao trước) ra \sig{mosi} và nhận về đúng \sig{rx\_data=3c} (khớp \sig{expected\_rx=3c}) khi xung \sig{done} bật lên.
+
+\anh{xsim_tb_spi_master.png}{0.95}{Dạng sóng mô phỏng \sig{tb\_spi\_master}: truyền \sig{0xA5}, nhận \sig{0x3C}}{fig:xsim_spi}
+
+Hình~\ref{fig:xsim_uart} chụp mô phỏng \sig{tb\_uart\_tx} với hệ số chia \sig{DIV=0x364} (tương ứng 868 chu kỳ ở 100\,MHz, tức 115200 baud). Đường \sig{tx} gửi lần lượt 4 khung byte 8N1 gồm \sig{00}, \sig{ff}, \sig{a5} và \sig{0b}; biến giải mã \sig{received} trong testbench thu lại đúng từng byte sau mỗi xung \sig{done}.
+
+\anh{xsim_tb_uart_tx.png}{0.95}{Dạng sóng mô phỏng \sig{tb\_uart\_tx}: gửi 4 khung byte \sig{00}, \sig{ff}, \sig{a5}, \sig{0b} chuẩn 8N1}{fig:xsim_uart}
+
+Hình~\ref{fig:xsim_model} là dạng sóng kiểm tra độc lập mô hình \sig{tb\_flash\_model}. Có thể thấy các đợt kéo \sig{cs\_n} xuống thấp, phát xung nhịp \sig{sclk}, gửi lệnh qua \sig{mosi} và nhận dữ liệu trả về trên \sig{miso} (ở trạng thái sau khi xóa đọc ra \sig{received=ff}; khi không được chọn \sig{miso} ở trạng thái trở kháng cao \sig{Z}).
+
+\anh{xsim_tb_flash_model.png}{0.95}{Dạng sóng mô phỏng \sig{tb\_flash\_model}: kiểm tra đáp ứng chân SPI của mô hình Flash}{fig:xsim_model}
+
+Hình~\ref{fig:xsim_fc_start} chụp dạng sóng bên trong \sig{tb\_flash\_controller} khi hệ thống đã sẵn sàng (\sig{eos=1}, \sig{ready=1}, \sig{error=0}). Các thanh ghi trả về đúng \sig{jedec\_id=20ba18}, \sig{status=00}, \sig{flags=80} và đang thực thi giao dịch ở địa chỉ \sig{0fd0000} (\sig{operation=4}, \sig{busy=1}, \sig{cs\_n=0}).
+
+\anh{xsim_tb_flash_controller_startup.png}{0.95}{Dạng sóng mô phỏng \sig{tb\_flash\_controller} với \sig{jedec\_id=20ba18}, \sig{status=00}, \sig{flags=80}, \sig{ready=1}}{fig:xsim_fc_start}
+
+Hình~\ref{fig:xsim_fc_rw} ghi lại phần kiểm tra cuối cùng và điểm dừng của \sig{tb\_flash\_controller.v} sau khi chạy qua toàn bộ các bài kiểm tra chèn lỗi: từ chối mã định danh lạ, phát hiện dây dữ liệu nhận bị kẹt mức cao, kẹt mức thấp hoặc thả nổi, phục hồi khi nhận diện lại, xử lý reset giữa giao dịch đọc, giới hạn thời gian chờ khi đang xóa sector và kết thúc tại dòng \sig{REGRESSION PASS tb\_flash\_controller}.
+
+\anh{xsim_tb_flash_controller_rw.png}{0.92}{Đoạn mã kiểm tra chèn lỗi và điểm kết thúc \sig{REGRESSION PASS} trong \sig{tb\_flash\_controller.v}}{fig:xsim_fc_rw}
+
+Hình~\ref{fig:xsim_top} là dạng sóng mô phỏng toàn hệ thống \sig{tb\_top}. Dạng sóng cho thấy giá trị công tắc \sig{sw=b}, đèn \sig{led[3:0]} đổi sang \sig{b} sau khi đọc dữ liệu, các đèn trạng thái \sig{r/g/b}, luồng byte \sig{uart\_tx} gửi đi (cùng mảng ký tự \sig{capture} giải mã thành chuỗi ASCII) và kịch bản đổi \sig{identity} từ \sig{20ba18} sang \sig{123456} rồi phục hồi lại \sig{20ba18}.
+
+\anh{xsim_tb_top.png}{0.95}{Dạng sóng mô phỏng toàn hệ thống \sig{tb\_top}: giao diện nút, LED, RGB và UART}{fig:xsim_top}
+
+Hình~\ref{fig:xsim_jtag} chụp dạng sóng mô phỏng \sig{tb\_jtag\_scan}. Testbench này kiểm tra mô-đun giao tiếp gỡ lỗi phụ trợ \sig{jtag\_scan.v} (chỉ được tích hợp khi bật tham số \sig{DEBUG\_JTAG=1}, không nằm trong bản khóa chỉ đọc mặc định), bao gồm cơ chế truyền gói 256 bit (\sig{command}, \sig{response}, \sig{observed}) qua các tín hiệu quét JTAG (\sig{tck}, \sig{cap}, \sig{shift}, \sig{upd}, \sig{sel}, \sig{tdi}, \sig{tdo}) và quá trình đọc dữ liệu bộ nhớ \sig{memdata} từ địa chỉ bắt đầu \sig{0x0120}.
+
+\anh{xsim_tb_jtag_scan.png}{0.95}{Dạng sóng mô phỏng \sig{tb\_jtag\_scan}: kiểm tra giao tiếp mailbox 256 bit và đọc dữ liệu đồng bộ}{fig:xsim_jtag}
+
+\subsection{Tổng hợp kết quả các tình huống kiểm tra mô phỏng}
+
+Cả 6/6 testbench và toàn bộ 30 tình huống kiểm tra bắt buộc đều đạt \textbf{PASS} như liệt kê trong Bảng~\ref{tab:sim_tc}.
+
+{\small
+\begin{longtable}{|c|p{3.05cm}|p{4.65cm}|p{4.35cm}|c|}
+\caption{Kết quả mô phỏng 30 tình huống kiểm tra trên Vivado/XSim}\label{tab:sim_tc}\\
+\hline
+\textbf{STT} & \textbf{Testbench} & \textbf{Nội dung kiểm tra} & \textbf{Kết quả thực tế} & \textbf{TT} \\ \hline
+\endfirsthead
+\hline
+\textbf{STT} & \textbf{Testbench} & \textbf{Nội dung kiểm tra} & \textbf{Kết quả thực tế} & \textbf{TT} \\ \hline
+\endhead
+1 & \sig{tb\_spi\_master} & Reset tín hiệu & Reset đúng trạng thái nghỉ & PASS \\ \hline
+2 & \sig{tb\_spi\_master} & Truyền 8 bit, 1\,MHz, MSB trước & Đúng 8 xung 1\,MHz, MSB trước & PASS \\ \hline
+3 & \sig{tb\_spi\_master} & Nhận byte full-duplex & Nhận đúng dữ liệu \sig{MISO} & PASS \\ \hline
+4 & \sig{tb\_flash\_controller} & 3 chu kỳ chuyển giao + 8 chu kỳ nghỉ & Đúng 8 xung nghỉ sau 3 chu kỳ chuyển giao & PASS \\ \hline
+5 & \sig{tb\_flash\_controller} & Đọc mã định danh \sig{20BA18} & Đọc đúng \sig{20BA18} & PASS \\ \hline
+6 & \sig{tb\_flash\_controller} & Đọc thanh ghi trạng thái & Nhận đúng thanh ghi trạng thái & PASS \\ \hline
+7 & \sig{tb\_flash\_controller} & Đọc 4 byte giữ chân chọn chip liên tục & Đúng 4 byte liên tục & PASS \\ \hline
+8 & \sig{tb\_flash\_controller} & Cho phép ghi và kiểm tra cờ & Xác nhận cờ cho phép ghi bật lên 1 & PASS \\ \hline
+9 & \sig{tb\_flash\_controller} & Xóa 64\,KiB, giữ nguyên vùng cạnh & Xóa đủ 64\,KiB, lân cận nguyên vẹn & PASS \\ \hline
+10 & \sig{tb\_flash\_controller} & Đọc sau khi xóa là \sig{FF} & Dữ liệu sau xóa đều \sig{FF} & PASS \\ \hline
+11 & \sig{tb\_flash\_controller} & Ghi byte \sig{0B} & Ghi thành công \sig{0B} & PASS \\ \hline
+12 & \sig{tb\_flash\_controller} & Đọc lại \sig{0B} & Đọc lại đúng \sig{0B} & PASS \\ \hline
+13 & \sig{tb\_flash\_controller} & Ghi nhiều byte \& tự đọc đối chiếu & Ghi và đọc lại tự động khớp & PASS \\ \hline
+14 & \sig{tb\_flash\_model} & Bỏ qua ghi khi chưa cho phép ghi & Mô hình từ chối ghi đúng quy tắc & PASS \\ \hline
+15 & \sig{tb\_flash\_controller} & Quá thời gian khi chip kẹt bận & Phát hiện timeout có giới hạn & PASS \\ \hline
+16 & \sig{tb\_flash\_controller} & Chặn vùng boot/dự phòng/vượt dung lượng & Từ chối đúng biên 25 bit & PASS \\ \hline
+17 & \sig{tb\_flash\_controller} & Từ chối mã định danh lạ & Báo lỗi sai ID, giữ chưa sẵn sàng & PASS \\ \hline
+18 & \sig{tb\_flash\_controller} & Phát hiện dây nhận kẹt mức cao & Từ chối khi \sig{MISO} kẹt 1 & PASS \\ \hline
+19 & \sig{tb\_flash\_controller} & Phát hiện dây nhận kẹt mức thấp & Từ chối khi \sig{MISO} kẹt 0 & PASS \\ \hline
+20 & \sig{tb\_flash\_controller} & Reset giữa giao dịch \& khôi phục & Hủy an toàn và nhận diện lại & PASS \\ \hline
+21 & \sig{tb\_top} & Lọc dội nút nhấn & Bỏ qua xung dội ngắn & PASS \\ \hline
+22 & \sig{tb\_top} & Nhấn nhiều nút cùng lúc & Từ chối, báo lỗi qua UART & PASS \\ \hline
+23 & \sig{tb\_uart\_tx} & Khung UART 115200 8N1 & Giải mã đúng 4 khung 8N1 & PASS \\ \hline
+24 & \sig{tb\_flash\_controller} & Từ chối ghi $0 \to 1$ cần xóa & Không tự xóa, báo cần xóa trước & PASS \\ \hline
+25 & \sig{tb\_flash\_controller} & Giữ dữ liệu qua reset logic & Dữ liệu mô hình còn nguyên sau reset & PASS \\ \hline
+26 & \sig{tb\_top} & Khóa mặc định không gửi lệnh ghi/xóa & UART báo \sig{WRITE PROTECTED} & PASS \\ \hline
+27 & \sig{tb\_flash\_controller} & Chặn ghi vượt biên page 256\,B & Từ chối trước khi gửi lệnh cho phép ghi & PASS \\ \hline
+28 & \sig{tb\_flash\_controller} & Canh lề và dải sector 64\,KiB & Từ chối địa chỉ lệch/tràn biên & PASS \\ \hline
+29 & \sig{tb\_flash\_controller} & Phát hiện lỗi khi đọc lại sai & Báo lỗi sai lệch khi dữ liệu hỏng & PASS \\ \hline
+30 & \sig{tb\_flash\_controller} & Lỗi nhận diện khởi động \& thử lại & Thử lại bằng nhận diện lại phục hồi đúng & PASS \\ \hline
+\end{longtable}
+}
+
+Ngoài 30 ca trên, regression còn chạy đạt các bài mở rộng: ghi đủ 16 byte sát ranh giới page 256 byte, bắt lỗi cờ FSR, chặn khi \sig{WEL} không bật, từ chối \sig{MISO} thả nổi, timeout khi xóa sector, hai nút nhấn lệch trong cửa sổ gom nút và bỏ qua nút khi bận. Tệp UART giải mã của \sig{tb\_top} thu được 1.682 byte với 98 dòng kết thúc CRLF hợp lệ.
+
+\section{Kết quả tổng hợp, triển khai và cảnh báo trên Vivado}
+
+\subsection{Tài nguyên sử dụng trên chip \sig{xc7a35ticsg324-1L}}
+
+Hình~\ref{fig:vivado_util} là ảnh chụp bảng \textit{Utilization (Hierarchy)} sau bước \textit{Implementation} của bản khóa trong Vivado 2025.2. Số liệu chi tiết được tổng hợp trong Bảng~\ref{tab:utilization}, kèm kết quả tổng hợp riêng (OOC) mô-đun \sig{flash\_controller} ở chế độ mở khóa (\sig{WRITE\_ENABLE=1}) để đối chiếu.
+
+\anh{vivado_utilization.png}{0.95}{Bảng tài nguyên Utilization theo phân cấp sau bước Implementation trong Vivado 2025.2}{fig:vivado_util}
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Tài nguyên FPGA sử dụng sau triển khai (bản khóa) và OOC (bản mở khóa)}\label{tab:utilization}
+\begin{tabularx}{\linewidth}{|Y|r|r|c|c|c|}
+\hline
+\textbf{Phạm vi} & \textbf{LUT} & \textbf{FF} & \textbf{F7/F8} & \textbf{BRAM/DSP} & \textbf{STARTUPE2} \\ \hline
+Toàn hệ thống (\sig{top}, bản khóa \sig{impl\_1}) & 915 (4\%) & 537 (1\%) & 100/20 & 0/0 & 1 \\ \hline
+Trong đó: \sig{flash} (\sig{flash\_controller}) & 323 & 265 & 0/0 & 0/0 & 0 \\ \hline
+Trong đó: \sig{reporter} (\sig{uart\_report}) & 521 & 96 & 100/20 & 0/0 & 0 \\ \hline
+Riêng \sig{flash\_controller} (OOC, \sig{WRITE\_ENABLE=1}) & 494 & 485 & -- & -- & 0 \\ \hline
+\end{tabularx}
+\end{table}
+
+Nhìn chung, thiết kế gọn nhẹ: toàn bộ hệ thống chiếm khoảng 4\% số LUT và 1\% số Flip-Flop của chip Artix-7 \sig{xc7a35t}, không sử dụng BRAM hay DSP và chỉ dùng 1 khối \sig{STARTUPE2}. Phần lớn LUT của \sig{top} nằm ở khối \sig{uart\_report} (521 LUT) để tạo các chuỗi ký tự ASCII báo cáo chi tiết. Số liệu trên được trích từ kết quả \sig{impl\_1} hiện tại trong Hình~\ref{fig:vivado_util}.
+
+\subsection{Kết quả phân tích thời gian (Design Timing Summary)}
+
+Hình~\ref{fig:vivado_timing} và Bảng~\ref{tab:timing} trình bày kết quả kiểm tra thời gian sau định tuyến trên Vivado 2025.2 ở tần số 100\,MHz (chu kỳ 10\,ns).
+
+\anh{vivado_timing.png}{0.95}{Báo cáo Design Timing Summary sau bước Implementation trong Vivado 2025.2}{fig:vivado_timing}
+
+\begin{table}[htbp]
+\centering
+\caption{Kết quả phân tích thời gian sau triển khai ở tần số 100\,MHz}\label{tab:timing}
+\begin{tabularx}{\linewidth}{|l|r|c|Y|}
+\hline
+\textbf{Chỉ tiêu} & \textbf{Giá trị} & \textbf{Số điểm lỗi} & \textbf{Trạng thái} \\ \hline
+WNS (Setup Slack) & $+0{,}691$\,ns & 0 / 1.436 & Đạt \\ \hline
+WHS (Hold Slack) & $+0{,}083$\,ns & 0 / 1.413 & Đạt \\ \hline
+WPWS (Pulse Width Slack) & $+4{,}500$\,ns & 0 / 538 & Đạt \\ \hline
+TNS / THS / TPWS & $0{,}000$\,ns & 0 & Không có vi phạm thời gian \\ \hline
+\end{tabularx}
+\end{table}
+
+Tất cả các ràng buộc thời gian do người dùng khai báo đều đạt (\textit{All user specified timing constraints are met}). Ở bên ngoài chip, mỗi nửa chu kỳ SPI dài 500\,ns nên có biên độ dư lớn so với trễ đường mạch và hai tầng flip-flop đồng bộ \sig{MISO}.
+
+\subsection{Kiểm tra DRC và Methodology}
+
+Hình~\ref{fig:vivado_drc} chụp báo cáo \textit{Methodology} và \textit{DRC} của lần triển khai \sig{impl\_1}. Thiết kế không có lỗi (\textit{Error}) hay cảnh báo nghiêm trọng (\textit{Critical Warning}).
+\begin{itemize}
+  \item \textbf{DRC (4 cảnh báo \sig{RPBF-3}):} xuất hiện trên bốn chân \sig{QSPI\_DQ[0..3]} do bus này được khai báo \sig{inout} theo giao diện phần cứng QSPI, nhưng ở chế độ SPI x1 thiết kế chỉ dùng bộ đệm ra cho \sig{DQ[0,2,3]} và bộ đệm vào cho \sig{DQ[1]}.
+  \item \textbf{Methodology (12 cảnh báo):} gồm 3 cảnh báo \sig{HPDR-1} (không nhất quán chiều cổng \sig{inout} trên \sig{QSPI\_DQ[0,2,3]}), 8 cảnh báo \sig{TIMING-18} trên \sig{QSPI\_DQ[0..3]} (thiếu cả \sig{input delay} lẫn \sig{output delay} tương đối với \sig{sys\_clk}, do tệp \sig{arty\_a7\_35t.xdc} ràng buộc bằng \sig{set\_max\_delay -datapath\_only}) và 1 cảnh báo \sig{XDCB-5} (truy vấn \sig{get\_pins -hier -filter} ở dòng 40 của \sig{arty\_a7\_35t.xdc} chưa tối ưu thời gian chạy công cụ). Các cảnh báo này đã được rà soát theo cấu trúc thiết kế SPI x1 và ràng buộc hiện tại.
+\end{itemize}
+
+\anh{vivado_drc.png}{0.95}{Báo cáo Methodology (12 cảnh báo) và DRC (4 cảnh báo \sig{RPBF-3}, 0 lỗi) trong Vivado 2025.2}{fig:vivado_drc}
+
+\section{Kiểm thử thực tế chế độ khóa trên kit Arty A7-35T}
+
+Tệp bitstream bản khóa (\sig{WRITE\_ENABLE=0}) đã được nạp vào SRAM của FPGA qua JTAG trên kit Digilent Arty A7-35T và thu log UART ở cổng \sig{COM9} (115200 baud, 8N1). Kết quả dưới đây được trích từ các tệp log thực tế đã lưu trong dự án.
+
+Hình~\ref{fig:uart_real} là ảnh chụp báo cáo khởi động thực tế (\sig{logs/hardware/uart\_first\_program.log}). Mạch hoàn tất khởi động \sig{STARTUPE2}, đọc đúng \sig{JEDEC ID: 20 BA 18}, \sig{STATUS: 00}, \sig{FLAGS: 80}, xác nhận \sig{WRITE PROTECTION: LOCKED} và báo \sig{SYSTEM READY / RESULT: SUCCESS}.
+
+\anh{uart_locked_startup.png}{0.88}{Báo cáo khởi động UART thực tế trên kit Arty A7-35T (COM9, 115200 8N1, chế độ khóa)}{fig:uart_real}
+
+Hình~\ref{fig:locked_hw_log} là bằng chứng log 30 kiểm tra phần cứng chế độ khóa (\sig{logs/hardware/locked\_tests.log}). Khi giả lập lỗi \sig{MISO} kẹt mức cao (\sig{FFFFFF}) hoặc kẹt mức thấp (\sig{000000}), cờ \sig{ready} đều hạ xuống \sig{0} và bật LED đỏ (\sig{rgb=4}); sau khi nhận diện lại, mạch quay về \sig{20BA18} và \sig{ready=1}. Dòng \sig{SAFE\_TESTS\_SECTOR\_UNCHANGED} xác nhận dữ liệu sector \sig{0xFD0000}--\sig{0xFDFFFF} không thay đổi sau các kiểm tra khóa.
+
+\anh{locked_tests_log.png}{0.90}{Bằng chứng log 30 kiểm tra phần cứng chế độ khóa trên kit Arty A7-35T}{fig:locked_hw_log}
+
+\section{Tổng hợp kết quả, đối chiếu nội dung kiểm tra và hạn chế}
+
+\subsection{Tổng hợp kết quả và đối chiếu}
+
+Bảng~\ref{tab:summary_all} tóm tắt kết quả các bước đã thực hiện; Bảng~\ref{tab:req_check} đối chiếu kết quả thực tế với 8 hạng mục chức năng và kiểm tra đã khái quát ở Bảng~\ref{tab:requirements} (Chương 2).
+
+\begin{table}[htbp]
+\centering
+\caption{Tóm tắt kết quả thiết kế, mô phỏng, triển khai và kiểm thử}\label{tab:summary_all}
+\begin{tabularx}{\linewidth}{|l|c|Y|}
+\hline
+\textbf{Bước thực hiện} & \textbf{Kết quả} & \textbf{Ghi chú chính} \\ \hline
+Kiểm tra gán chân XDC & Đạt & 23/23 chân khớp Master XDC; không dùng \sig{L16} làm GPIO \\ \hline
+Mô phỏng XSim (6 bench) & Đạt & Đạt cả 30 tình huống bắt buộc và các tình huống mở rộng \\ \hline
+Tổng hợp \& Triển khai & Đạt & 915 LUT, 537 FF, 0 BRAM, 0 DSP, 1 \sig{STARTUPE2} \\ \hline
+Phân tích thời gian (100\,MHz) & Đạt & WNS $+0{,}691$\,ns, WHS $+0{,}083$\,ns, WPWS $+4{,}500$\,ns \\ \hline
+Kiểm tra DRC / Methodology & Đạt & 0 Error, 0 Critical Warning \\ \hline
+Tạo bitstream & Đạt & \sig{top.bit} (2.192.128 byte) \\ \hline
+Tổng hợp OOC mở khóa & Đạt & \sig{flash\_controller}: 494 LUT, 485 registers \\ \hline
+Kiểm thử phần cứng khóa & Đạt & Đọc đúng mã \sig{20 BA 18}, SR \sig{00}, FSR \sig{80}, 30 checks PASS \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Đối chiếu kết quả thực tế với các hạng mục ở Bảng~\ref{tab:requirements}}\label{tab:req_check}
+\begin{tabularx}{\linewidth}{|c|Y|c|}
+\hline
+\textbf{STT} & \textbf{Minh chứng} & \textbf{Trạng thái} \\ \hline
+1 & \sig{spi\_master}, \sig{startup\_wrapper}, Hình~\ref{fig:xsim_spi}, kiểm tra 23/23 chân & Đạt \\ \hline
+2 & \sig{flash\_startup}, Hình~\ref{fig:xsim_fc_start} và Hình~\ref{fig:uart_real} & Đạt \\ \hline
+3 & \sig{flash\_controller}: đọc, ghi, xóa và đối chiếu trong mô phỏng (Bảng~\ref{tab:sim_tc}) & Đạt (mô phỏng) \\ \hline
+4 & Khóa mặc định \sig{WRITE\_ENABLE=0}, chặn vùng cấm và biên trang, Hình~\ref{fig:locked_hw_log} & Đạt \\ \hline
+5 & Kiểm tra điều kiện $1 \to 0$, cờ lỗi, timeout và đọc lại đối chiếu (Bảng~\ref{tab:sim_tc}) & Đạt \\ \hline
+6 & \sig{uart\_report}, \sig{uart\_tx}, Hình~\ref{fig:xsim_uart}, Hình~\ref{fig:xsim_top}, Hình~\ref{fig:uart_real} & Đạt \\ \hline
+7 & Bảng~\ref{tab:utilization}, Bảng~\ref{tab:timing}, Hình~\ref{fig:vivado_util}--\ref{fig:vivado_drc} & Đạt \\ \hline
+8 & Báo cáo khởi động UART và 30 kiểm tra khóa (Hình~\ref{fig:uart_real}, Hình~\ref{fig:locked_hw_log}) & Đạt \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Hạn chế còn tồn tại}
+
+\begin{itemize}
+  \item Mỗi lần gọi ghi \sig{OP\_PROGRAM} hiện hỗ trợ tối đa \sig{MAX\_BYTES=16} byte (chưa mở rộng đủ một page 256 byte).
+  \item Giao tiếp hiện chạy chế độ SPI x1 ở 1\,MHz; chưa mở rộng Dual/Quad SPI (x2/x4) và chưa đọc bảng tham số SFDP trực tiếp bằng RTL.
+  \item Các lệnh ghi trang (\sig{02h}) và xóa sector (\sig{D8h}) mới được kiểm chứng qua mô phỏng và tổng hợp OOC; phần chạy trên bo mạch dùng bản khóa chỉ đọc (\sig{WRITE\_ENABLE=0}) để giữ an toàn cho Flash cấu hình.
+  \item Chưa thêm lõi ILA để đo trực tiếp dạng sóng các chân \sig{CCLK}, \sig{CS\#}, \sig{DQ0}, \sig{DQ1} trên bo mạch.
+\end{itemize}

@@ -1,0 +1,57 @@
+# Excluded project folders
+thuTapCoSo2/artifacts/
+thuTapCoSo2/reports/
+thuTapCoSo2/logs/
+
+# Local helper / agent / guide files (not pushed to GitHub)
+.vscode/
+thuTapCoSo2/AGENTS.md
+thuTapCoSo2/CHAY_UART.bat
+thuTapCoSo2/DEMO_GUIDE.md
+thuTapCoSo2/HUONG_DAN_CHAY_A_DEN_Z.md
+thuTapCoSo2/MANUAL_TEST.md
+thuTapCoSo2/PROJECT_STATUS.md
+thuTapCoSo2/README.md
+thuTapCoSo2/RESTORE_FLASH.bat
+thuTapCoSo2/RUN_DEMO.bat
+
+# Vivado generated directories
+.Xil/
+*.cache/
+*.runs/
+*.sim/
+*.hw/
+*.ip_user_files/
+
+# Vivado logs, journals & runtime files
+vivado*.log
+vivado*.jou
+*.backup.log
+*.backup.jou
+dfx_runtime.txt
+
+# Simulation waveforms & heavy build outputs
+*.vcd
+*.wdb
+*.dcp
+*.bit
+*.bin
+*.mcs
+
+# Python
+__pycache__/
+*.pyc
+
+# LaTeX auxiliary files
+*.aux
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.toc
+*.lof
+*.lot
+*.out
+
+# OS temp files
+Thumbs.db
+desktop.ini
