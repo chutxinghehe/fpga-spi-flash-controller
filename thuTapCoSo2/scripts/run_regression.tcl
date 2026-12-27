@@ -10,10 +10,10 @@ if {![file exists [file join $bin xvlog.bat]]} {
 set f [open [file join $out summary.tsv] w]
 puts $f "timestamp\ttool\ttest\texpected\tactual\tstatus\tlog"
 set failures 0
-set benches {tb_spi_master tb_uart_tx tb_flash_model tb_flash_controller tb_top tb_jtag_scan}
+set benches {tb_spi_master tb_uart_tx tb_flash_model tb_flash_controller tb_top tb_jtag_scan tb_eeprom_controller}
 if {[llength $argv]>0} {set benches $argv}
 foreach bench $benches {
-    if {$bench ni {tb_spi_master tb_uart_tx tb_flash_model tb_flash_controller tb_top tb_jtag_scan}} {error "Unknown bench $bench"}
+    if {$bench ni {tb_spi_master tb_uart_tx tb_flash_model tb_flash_controller tb_top tb_jtag_scan tb_eeprom_controller}} {error "Unknown bench $bench"}
     set dir [file join $out $bench]
     file mkdir $dir
     cd $dir

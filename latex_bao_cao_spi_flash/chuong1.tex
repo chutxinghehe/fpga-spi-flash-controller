@@ -113,7 +113,27 @@ Quy tắc đổi bit & Không cần người dùng bận tâm & Ghi chỉ đổi
 \end{tabularx}
 \end{table}
 
-Trên bo mạch Arty A7-35T có tích hợp sẵn chip NOR Flash Micron N25Q128A nên đề tài triển khai trực tiếp trên chip này (chưa có chip EEPROM ngoài để thử nghiệm phần cứng). Tuy nhiên, tầng truyền SPI (\sig{spi\_master} và \sig{spi\_transaction}) được thiết kế tách biệt nên có thể tái sử dụng cho EEPROM SPI khi điều chỉnh độ rộng địa chỉ và tập lệnh.
+Trên bo mạch Arty A7-35T có tích hợp sẵn chip NOR Flash Micron N25Q128A nên đề tài triển khai trực tiếp trên chip này (chưa có chip EEPROM ngoài để thử nghiệm phần cứng). Tuy nhiên, tầng truyền SPI (\sig{spi\_master}) được thiết kế tách biệt nên có thể tái sử dụng trực tiếp cho EEPROM SPI khi điều chỉnh độ rộng địa chỉ và tập lệnh.
+
+\subsection{Cơ chế đọc/ghi và tập lệnh chuẩn của EEPROM SPI}
+
+Với các dòng EEPROM nối tiếp giao tiếp SPI phổ biến như \sig{25LC256} hoặc \sig{AT25256} (dung lượng 256\,Kbit, tương đương 32\,KiB), không gian nhớ chạy từ \sig{0x0000} đến \sig{0x7FFF} nên sử dụng địa chỉ dài \textbf{16 bit} (2 byte) và chia thành các trang nhỏ 64 byte. Các lệnh cơ bản cũng hoạt động ở chuẩn SPI Mode 0 (MSB trước) tương tự NOR Flash, được tóm tắt trong Bảng~\ref{tab:eeprom_opcodes}.
+
+\begin{table}[htbp]
+\centering
+\caption{Tập lệnh SPI Mode 0 cơ bản của dòng EEPROM \sig{25LC256}/\sig{AT25256}}\label{tab:eeprom_opcodes}
+\begin{tabularx}{\linewidth}{|c|l|c|Y|}
+\hline
+\textbf{Mã lệnh} & \textbf{Tên lệnh} & \textbf{Địa chỉ} & \textbf{Chức năng} \\ \hline
+\sig{06h} & \sig{WREN} (Write Enable) & Không & Bật chốt cho phép ghi (\sig{WEL=1}) trước mỗi thao tác ghi. \\ \hline
+\sig{04h} & \sig{WRDI} (Write Disable) & Không & Chủ động tắt chốt cho phép ghi (\sig{WEL=0}) để khóa an toàn. \\ \hline
+\sig{05h} & \sig{RDSR} (Read Status) & Không & Đọc thanh ghi trạng thái gồm bit \sig{WIP} (bit 0, đang ghi) và \sig{WEL} (bit 1, đã cho phép ghi). \\ \hline
+\sig{03h} & \sig{READ} & 2 byte & Đọc 1 hoặc nhiều byte liên tiếp từ địa chỉ 16 bit được chỉ định. \\ \hline
+\sig{02h} & \sig{WRITE} & 2 byte & Ghi 1 byte hoặc nhiều byte trong cùng trang 64 byte; có thể ghi đè trực tiếp không cần lệnh xóa sector. \\ \hline
+\end{tabularx}
+\end{table}
+
+Điểm thuận lợi nhất của EEPROM so với NOR Flash là \textbf{khả năng ghi đè trực tiếp}: mạch bên trong chip EEPROM tự động xóa từng ô nhớ trước khi nạp giá trị mới (cho phép đổi bit từ \sig{0} lên \sig{1} ngay trong lệnh \sig{WRITE}), nên bộ điều khiển không cần bước đọc kiểm tra điều kiện $1 \to 0$ hay lệnh xóa cả sector 64\,KiB. Tuy nhiên, khi ghi nhiều byte liên tiếp trong cùng một lệnh \sig{WRITE}, địa chỉ nội bộ sẽ quay vòng trong biên 64 byte của trang hiện tại; nếu vượt ranh giới trang thì dữ liệu đầu trang sẽ bị ghi đè. Vì vậy bộ điều khiển EEPROM vẫn phải kiểm tra biên trang, xác nhận bit \sig{WEL=1} trước khi ghi, chờ \sig{WIP=0} kèm giới hạn thời gian (timeout) và đọc lại để đối chiếu dữ liệu.
 
 \subsection{Vì sao NOR Flash chỉ ghi $1 \to 0$ và phải xóa trước?}
 

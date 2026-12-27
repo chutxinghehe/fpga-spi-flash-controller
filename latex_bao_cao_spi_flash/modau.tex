@@ -8,12 +8,12 @@
 \begin{enumerate}
   \item Trình bày ngắn gọn cơ sở lý thuyết về giao thức SPI x1 Mode 0, sự khác biệt giữa NOR Flash và EEPROM ngoài, tập lệnh chính của Micron N25Q128A và cách sử dụng khối \sig{STARTUPE2} trên FPGA Artix-7.
   \item Thiết kế bộ điều khiển SPI Flash theo kiến trúc phân lớp bằng Verilog RTL thuần (\sig{spi\_master}, \sig{spi\_transaction}, \sig{flash\_startup}, \sig{flash\_controller}, \sig{uart\_report}, \sig{uart\_tx}, \sig{led\_controller} và \sig{top}), tích hợp kiểm tra vùng nhớ an toàn, giới hạn thời gian chờ (timeout) và đọc lại xác nhận sau khi ghi/xóa.
-  \item Kiểm chứng chức năng bằng 6 testbench tự kiểm tra trên Vivado/XSim (30 tình huống kiểm tra bắt buộc và các tình huống mở rộng) với mô hình Flash độc lập.
+  \item Kiểm chứng chức năng bằng các testbench trên Vivado/XSim cho cả hệ thống NOR Flash và mô-đun EEPROM SPI (\sig{eeprom\_controller}) thông qua các mô hình bộ nhớ viết riêng.
   \item Tổng hợp, triển khai, đánh giá tài nguyên, thời gian và cảnh báo DRC trên Vivado 2025.2 cho kit Arty A7-35T (\sig{xc7a35ticsg324-1L}), đồng thời kiểm thử thực tế chế độ khóa chỉ đọc qua UART trên bo mạch.
 \end{enumerate}
 
 \medskip
-\noindent\textbf{Đối tượng và phạm vi.} Đề tài có nội dung đọc/ghi bộ nhớ Flash và EEPROM ngoài thông qua giao thức SPI. Tuy nhiên, do hạn chế về điều kiện trang thiết bị thực hành (chưa có chip EEPROM ngoài), phạm vi triển khai được giới hạn ở việc đọc/ghi bộ nhớ NOR Flash ngoài. Chương 1 trình bày thêm một mục so sánh ngắn giữa NOR Flash và EEPROM để làm rõ phạm vi đề tài.
+\noindent\textbf{Đối tượng và phạm vi.} Đề tài có nội dung đọc/ghi bộ nhớ Flash và EEPROM ngoài thông qua giao thức SPI. Trên bo mạch Arty A7-35T chỉ tích hợp sẵn NOR Flash (\sig{N25Q128A}), \textbf{thiếu phần cứng chip EEPROM ngoài} nên phần triển khai trên bo mạch thực tế được giới hạn ở bộ nhớ NOR Flash. Riêng bộ điều khiển EEPROM SPI (\sig{eeprom\_controller.v}, họ \sig{25LC256}/\sig{AT25256}, địa chỉ 16 bit) đã được thiết kế đầy đủ bằng Verilog RTL thuần (tái sử dụng lại khối \sig{spi\_master.v}) và kiểm chứng toàn bộ ở mức mô phỏng XSim. Chương 1 trình bày thêm một mục so sánh ngắn giữa NOR Flash và EEPROM để làm rõ phạm vi đề tài.
 
 Đề tài tập trung vào giao thức SPI x1 Mode 0 (xung nhịp \sig{SCLK} 1\,MHz chia từ xung nhịp hệ thống 100\,MHz) và chip NOR Flash tương thích Micron N25Q128A 3\,V trên kit Digilent Arty A7-35T (dự án \sig{thuTapCoSo2}). Toàn bộ logic viết bằng Verilog thuần, không dùng CPU, phần mềm nhúng, AXI IP hay Block Design. Mặc định trên phần cứng đặt \sig{WRITE\_ENABLE=0} để bảo vệ dữ liệu cấu hình trong Flash; các lệnh ghi trang và xóa sector được kiểm chứng qua mô phỏng và tổng hợp riêng (OOC) với \sig{WRITE\_ENABLE=1}.
 

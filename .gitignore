@@ -26,6 +26,7 @@ thuTapCoSo2/RUN_DEMO.bat
 # Vivado logs, journals & runtime files
 vivado*.log
 vivado*.jou
+vivado_pid*.str
 *.backup.log
 *.backup.jou
 dfx_runtime.txt

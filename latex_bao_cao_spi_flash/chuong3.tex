@@ -1,6 +1,6 @@
 \chapter{THIẾT KẾ VÀ TRIỂN KHAI SẢN PHẨM}
 
-Chương này trình bày quá trình hiện thực bộ điều khiển SPI đọc/ghi NOR Flash ngoài trên Vivado 2025.2, gồm giải thích nguyên lý hoạt động bên trong từng khối, sơ đồ RTL, bảng gán chân FPGA, ảnh chụp mô phỏng của cả 6 testbench trên XSim, kết quả tổng hợp/triển khai và kết quả kiểm thử thực tế qua UART trên kit Arty A7-35T.
+Chương này trình bày quá trình hiện thực bộ điều khiển SPI đọc/ghi bộ nhớ ngoài trên Vivado 2025.2, được tách rõ thành hai phần: hệ thống \textbf{NOR Flash Micron N25Q128A} (thiết kế RTL, mô phỏng XSim, tổng hợp/triển khai và kiểm thử thực tế trên kit Arty A7-35T) và mô-đun mở rộng \textbf{SPI EEPROM} (thiết kế RTL và mô phỏng XSim do bo mạch không có sẵn chip EEPROM ngoài).
 
 \section{Công cụ và thiết bị sử dụng}
 
@@ -13,19 +13,19 @@ Các phần mềm và thiết bị được dùng trong đề tài được tóm
 \hline
 \textbf{Công cụ / Thiết bị} & \textbf{Phiên bản hoặc công dụng} \\ \hline
 AMD/Xilinx Vivado & 2025.2 (SW Build 6299465) -- viết RTL, tổng hợp, triển khai, tạo bitstream \\ \hline
-Vivado XSim & 2025.2 -- chạy mô phỏng 6 testbench tự kiểm tra \\ \hline
+Vivado XSim & 2025.2 -- mô phỏng hành vi các mô-đun RTL và toàn hệ thống \\ \hline
 Kit FPGA & Digilent Arty A7-35T (\sig{xc7a35ticsg324-1L}), Flash Micron N25Q128A \\ \hline
 Cáp kết nối & Cáp micro-USB (dùng chung JTAG và UART 115200 8N1) \\ \hline
-Python & Kiểm tra tự động bảng chân (\sig{verify\_pin\_mapping.py}) và thu log UART \\ \hline
+Hercules / Python & Quan sát và lưu log UART trên máy tính \\ \hline
 Hệ điều hành & Windows \\ \hline
 \end{tabularx}
 \end{table}
 
-\section{Thiết kế logic các khối chính và gán chân trên Vivado}
+\section{Thiết kế logic hệ thống NOR Flash và gán chân trên Vivado}
 
 \subsection{Nguyên lý hoạt động của khối gửi/nhận 1 byte (\sig{spi\_master})}
 
-Khối \sig{spi\_master} đảm nhiệm đúng một việc là gửi đi 1 byte (8 bit) và đồng thời nhận về 1 byte (8 bit) theo chuẩn SPI Mode 0, gửi bit cao trước. Quá trình xử lý bên trong gồm bốn bước lặp lại:
+Khối \sig{spi\_master} là tầng vật lý dùng chung cho cả hệ thống NOR Flash lẫn mô-đun EEPROM mở rộng. Khối đảm nhiệm đúng một việc là gửi đi 1 byte (8 bit) và đồng thời nhận về 1 byte (8 bit) theo chuẩn SPI Mode 0, gửi bit cao trước. Quá trình xử lý bên trong gồm bốn bước lặp lại:
 
 \begin{enumerate}
   \item \textbf{Trạng thái nghỉ và chờ lệnh:} Khi không có giao dịch nào đang chạy (\sig{busy=0}), xung nhịp \sig{sclk} được giữ ở mức thấp. Mọi tín hiệu đến từ dây dữ liệu nhận (\sig{miso}) luôn đi qua hai thanh ghi nối tiếp (\sig{miso\_sync}) để đồng bộ vào xung nhịp hệ thống 100\,MHz, tránh hiện tượng nhiễu hoặc lơ lửng trạng thái.
@@ -36,7 +36,7 @@ Khối \sig{spi\_master} đảm nhiệm đúng một việc là gửi đi 1 byte
 
 \subsection{Nguyên lý hoạt động của khối quản lý khung giao dịch (\sig{spi\_transaction})}
 
-Một lệnh làm việc với Flash thường gồm nhiều byte liên tiếp (ví dụ: 1 byte mã lệnh + 3 byte địa chỉ + nhiều byte dữ liệu). Nếu chỉ gọi \sig{spi\_master} rời rạc thì chân chọn chip có thể bị kéo lên sai thời điểm. Vì vậy, khối \sig{spi\_transaction} được đặt bọc bên ngoài để điều khiển toàn bộ khung giao dịch bằng một máy trạng thái gồm 6 bước:
+Một lệnh làm việc với NOR Flash thường gồm nhiều byte liên tiếp (ví dụ: 1 byte mã lệnh + 3 byte địa chỉ + nhiều byte dữ liệu). Nếu chỉ gọi \sig{spi\_master} rời rạc thì chân chọn chip có thể bị kéo lên sai thời điểm. Vì vậy, khối \sig{spi\_transaction} được đặt bọc bên ngoài để điều khiển toàn bộ khung giao dịch bằng một máy trạng thái gồm 6 bước:
 
 \begin{itemize}
   \item \textbf{\sig{IDLE} (chờ lệnh):} Chân chọn chip giữ ở mức cao (không chọn chip). Khi tầng trên gửi xung \sig{start}, khối tính tổng số byte cần truyền: bằng độ dài dữ liệu cộng 1 (nếu lệnh không kèm địa chỉ) hoặc cộng 4 (nếu có kèm 3 byte địa chỉ), rồi kéo chân chọn chip xuống mức thấp và đặt bộ đếm thời gian chờ thiết lập.
@@ -75,7 +75,7 @@ Hình~\ref{fig:rtl_schematic} là ảnh chụp cửa sổ \textit{Netlist} và \
 
 \subsection{Gán chân tín hiệu trên FPGA Arty A7-35T}
 
-Toàn bộ 23 chân tín hiệu khai báo trong \sig{constraints/arty\_a7\_35t.xdc} đã được đối chiếu tự động bằng kịch bản \sig{verify\_pin\_mapping.py} với tệp \sig{Arty-A7-35-Master.xdc} chính thức của Digilent~\cite{arty}. Kết quả đạt \textbf{23/23 chân khớp}, không trùng chân, không gán \sig{L16} làm GPIO và chỉ có một lệnh \sig{create\_clock} duy nhất cho \sig{CLK100MHZ}. Danh sách chi tiết xem Bảng~\ref{tab:pinout}.
+Toàn bộ 23 chân tín hiệu khai báo trong \sig{constraints/arty\_a7\_35t.xdc} đã được đối chiếu với tệp \sig{Arty-A7-35-Master.xdc} chính thức của Digilent~\cite{arty}. Kết quả đạt \textbf{23/23 chân khớp}, không trùng chân, không gán \sig{L16} làm GPIO và chỉ có một lệnh \sig{create\_clock} duy nhất cho \sig{CLK100MHZ}. Danh sách chi tiết xem Bảng~\ref{tab:pinout}.
 
 \begin{table}[htbp]
 \centering
@@ -99,13 +99,13 @@ Toàn bộ 23 chân tín hiệu khai báo trong \sig{constraints/arty\_a7\_35t.x
 \end{tabularx}
 \end{table}
 
-\section{Kết quả mô phỏng hành vi trên Vivado/XSim}
+\section{Kết quả mô phỏng phần NOR Flash trên Vivado/XSim}
 
-\subsection{Môi trường mô phỏng và mô hình Flash độc lập}
+\subsection{Môi trường mô phỏng và mô hình \sig{flash\_model.v}}
 
-Sáu testbench tự kiểm tra (\sig{tb\_spi\_master}, \sig{tb\_uart\_tx}, \sig{tb\_flash\_model}, \sig{tb\_flash\_controller}, \sig{tb\_top} và \sig{tb\_jtag\_scan}) được chạy trên Vivado/XSim 2025.2 (đợt regression \sig{20261226\_104833}). Mô hình \sig{flash\_model.v} được viết riêng, không dùng chung tệp cấu hình của DUT, có trễ ngõ ra \sig{MISO} 7\,ns, mô phỏng đúng cơ chế \sig{WEL}/\sig{WIP}, phép ghi AND $1 \to 0$, xóa đủ sector 64\,KiB, cờ lỗi \sig{FSR} và giữ nguyên dữ liệu khi reset bộ điều khiển.
+Các testbench của hệ thống NOR Flash (\sig{tb\_spi\_master}, \sig{tb\_uart\_tx}, \sig{tb\_flash\_model}, \sig{tb\_flash\_controller}, \sig{tb\_top} và \sig{tb\_jtag\_scan}) được chạy trên Vivado/XSim 2025.2. Mô hình \sig{flash\_model.v} được viết riêng, không dùng chung tệp cấu hình của DUT, có trễ ngõ ra \sig{MISO} 7\,ns, mô phỏng đúng cơ chế \sig{WEL}/\sig{WIP}, phép ghi AND $1 \to 0$, xóa đủ sector 64\,KiB, cờ lỗi \sig{FSR} và giữ nguyên dữ liệu khi reset bộ điều khiển.
 
-\subsection{Dạng sóng mô phỏng từng testbench}
+\subsection{Dạng sóng mô phỏng các mô-đun và hệ thống NOR Flash}
 
 Hình~\ref{fig:xsim_spi} là kết quả mô phỏng \sig{tb\_spi\_master}. Dạng sóng cho thấy mạch phát đủ 8 xung nhịp \sig{sclk} ở 1\,MHz khi \sig{busy=1}, truyền byte \sig{tx\_data=a5} (bit cao trước) ra \sig{mosi} và nhận về đúng \sig{rx\_data=3c} (khớp \sig{expected\_rx=3c}) khi xung \sig{done} bật lên.
 
@@ -123,9 +123,9 @@ Hình~\ref{fig:xsim_fc_start} chụp dạng sóng bên trong \sig{tb\_flash\_con
 
 \anh{xsim_tb_flash_controller_startup.png}{0.95}{Dạng sóng mô phỏng \sig{tb\_flash\_controller} với \sig{jedec\_id=20ba18}, \sig{status=00}, \sig{flags=80}, \sig{ready=1}}{fig:xsim_fc_start}
 
-Hình~\ref{fig:xsim_fc_rw} ghi lại phần kiểm tra cuối cùng và điểm dừng của \sig{tb\_flash\_controller.v} sau khi chạy qua toàn bộ các bài kiểm tra chèn lỗi: từ chối mã định danh lạ, phát hiện dây dữ liệu nhận bị kẹt mức cao, kẹt mức thấp hoặc thả nổi, phục hồi khi nhận diện lại, xử lý reset giữa giao dịch đọc, giới hạn thời gian chờ khi đang xóa sector và kết thúc tại dòng \sig{REGRESSION PASS tb\_flash\_controller}.
+Hình~\ref{fig:xsim_fc_rw} ghi lại các bước kiểm tra cuối cùng của \sig{tb\_flash\_controller.v} sau khi chạy qua các tình huống giả lập lỗi: từ chối mã định danh lạ, phát hiện dây dữ liệu nhận bị kẹt mức cao, kẹt mức thấp hoặc thả nổi, phục hồi khi nhận diện lại, xử lý reset giữa giao dịch đọc và giới hạn thời gian chờ khi đang xóa sector.
 
-\anh{xsim_tb_flash_controller_rw.png}{0.92}{Đoạn mã kiểm tra chèn lỗi và điểm kết thúc \sig{REGRESSION PASS} trong \sig{tb\_flash\_controller.v}}{fig:xsim_fc_rw}
+\anh{xsim_tb_flash_controller_rw.png}{0.92}{Đoạn mã kiểm tra xử lý lỗi và kết thúc mô phỏng trong \sig{tb\_flash\_controller.v}}{fig:xsim_fc_rw}
 
 Hình~\ref{fig:xsim_top} là dạng sóng mô phỏng toàn hệ thống \sig{tb\_top}. Dạng sóng cho thấy giá trị công tắc \sig{sw=b}, đèn \sig{led[3:0]} đổi sang \sig{b} sau khi đọc dữ liệu, các đèn trạng thái \sig{r/g/b}, luồng byte \sig{uart\_tx} gửi đi (cùng mảng ký tự \sig{capture} giải mã thành chuỗi ASCII) và kịch bản đổi \sig{identity} từ \sig{20ba18} sang \sig{123456} rồi phục hồi lại \sig{20ba18}.
 
@@ -135,13 +135,13 @@ Hình~\ref{fig:xsim_jtag} chụp dạng sóng mô phỏng \sig{tb\_jtag\_scan}. 
 
 \anh{xsim_tb_jtag_scan.png}{0.95}{Dạng sóng mô phỏng \sig{tb\_jtag\_scan}: kiểm tra giao tiếp mailbox 256 bit và đọc dữ liệu đồng bộ}{fig:xsim_jtag}
 
-\subsection{Tổng hợp kết quả các tình huống kiểm tra mô phỏng}
+\subsection{Tổng hợp các tình huống kiểm tra mô phỏng NOR Flash}
 
-Cả 6/6 testbench và toàn bộ 30 tình huống kiểm tra bắt buộc đều đạt \textbf{PASS} như liệt kê trong Bảng~\ref{tab:sim_tc}.
+Bảng~\ref{tab:sim_tc} tổng hợp 30 tình huống kiểm tra chính của hệ thống NOR Flash trên Vivado/XSim.
 
 {\small
-\begin{longtable}{|c|p{3.05cm}|p{4.65cm}|p{4.35cm}|c|}
-\caption{Kết quả mô phỏng 30 tình huống kiểm tra trên Vivado/XSim}\label{tab:sim_tc}\\
+\begin{longtable}{|c|>{\raggedright\arraybackslash}p{3.65cm}|>{\raggedright\arraybackslash}p{4.3cm}|>{\raggedright\arraybackslash}p{4.05cm}|c|}
+\caption{Kết quả mô phỏng 30 tình huống kiểm tra NOR Flash trên Vivado/XSim}\label{tab:sim_tc}\\
 \hline
 \textbf{STT} & \textbf{Testbench} & \textbf{Nội dung kiểm tra} & \textbf{Kết quả thực tế} & \textbf{TT} \\ \hline
 \endfirsthead
@@ -181,13 +181,48 @@ Cả 6/6 testbench và toàn bộ 30 tình huống kiểm tra bắt buộc đề
 \end{longtable}
 }
 
-Ngoài 30 ca trên, regression còn chạy đạt các bài mở rộng: ghi đủ 16 byte sát ranh giới page 256 byte, bắt lỗi cờ FSR, chặn khi \sig{WEL} không bật, từ chối \sig{MISO} thả nổi, timeout khi xóa sector, hai nút nhấn lệch trong cửa sổ gom nút và bỏ qua nút khi bận. Tệp UART giải mã của \sig{tb\_top} thu được 1.682 byte với 98 dòng kết thúc CRLF hợp lệ.
+Ngoài 30 ca trên, quá trình mô phỏng còn kiểm tra thêm các trường hợp biên như ghi đủ 16 byte sát ranh giới page 256 byte, bắt lỗi cờ FSR, chặn khi \sig{WEL} không bật, từ chối \sig{MISO} thả nổi, timeout khi xóa sector, hai nút nhấn lệch trong cửa sổ gom nút và bỏ qua nút khi bận. Tệp UART giải mã của \sig{tb\_top} thu được 1.682 byte với 98 dòng kết thúc CRLF hợp lệ.
 
-\section{Kết quả tổng hợp, triển khai và cảnh báo trên Vivado}
+\section{Thiết kế logic và kết quả mô phỏng phần SPI EEPROM}
+
+Do kit Digilent Arty A7-35T không tích hợp sẵn chip EEPROM nối tiếp cho người dùng nên phần SPI EEPROM được tách thành một mô-đun độc lập, thiết kế bằng Verilog RTL thuần và kiểm chứng ở mức mô phỏng trên Vivado/XSim.
+
+\subsection{Thiết kế logic bộ điều khiển \sig{eeprom\_controller.v}}
+
+Mô-đun \sig{eeprom\_controller.v} hướng tới họ EEPROM SPI \sig{25LC256}/\sig{AT25256} (32\,KiB, trang 64 byte) và tái sử dụng trực tiếp khối \sig{spi\_master.v} ở tầng vật lý. So với \sig{flash\_controller.v}, mô-đun này được đơn giản hóa theo đúng đặc tính của EEPROM:
+
+\begin{itemize}
+  \item \textbf{Khung giao dịch địa chỉ 16 bit:} Gồm 3 byte header (\sig{opcode}, \sig{addr[15:8]}, \sig{addr[7:0]}) do bộ điều phối 5 trạng thái (\sig{ST\_TX\_SETUP} $\to$ \sig{ST\_TX\_LAUNCH} $\to$ \sig{ST\_TX\_WAIT} $\to$ \sig{ST\_TX\_HOLD} $\to$ \sig{ST\_TX\_GAP}) quản lý.
+  \item \textbf{Ghi đè trực tiếp không cần xóa sector:} Lệnh \sig{OP\_WRITE} đi thẳng qua chu trình \sig{WREN (06h)} $\to$ đọc \sig{RDSR (05h)} kiểm tra \sig{WEL=1, WIP=0} $\to$ phát lệnh \sig{WRITE (02h)} ghi 1--16 byte $\to$ chờ \sig{WIP=0} có timeout $\to$ đọc lại (\sig{03h}) để đối chiếu.
+  \item \textbf{Bảo vệ biên và khóa ghi:} Hỗ trợ khóa ghi qua tham số \sig{WRITE\_ENABLE}; kiểm tra tổng địa chỉ 17 bit (\sig{req\_end <= 32768}) để chặn tràn dung lượng và kiểm tra \sig{address[5:0] + length <= 64} để chặn ghi vượt biên trang 64 byte.
+\end{itemize}
+
+\subsection{Mô hình mô phỏng \sig{eeprom\_model.v}}
+
+Mô hình \sig{eeprom\_model.v} được viết riêng để mô phỏng hành vi chip EEPROM 32\,KiB: gồm bộ đệm trang \sig{page\_buf} 64 byte (tự quay vòng địa chỉ khi ghi tràn biên), thanh ghi trạng thái gồm \sig{WEL} và \sig{WIP}, bộ đếm mô phỏng chu kỳ ghi nội bộ ($t_{\text{WC}}$), hỗ trợ các lệnh \sig{WREN (06h)}, \sig{WRDI (04h)}, \sig{RDSR (05h)}, \sig{READ (03h)}, \sig{WRITE (02h)} ghi đè trực tiếp không cần xóa sector. Ngoài ra, mô hình có đầu vào \sig{fault\_mode} để giả lập các sự cố: mức 1 (\sig{MISO} kẹt cao), mức 2 (\sig{MISO} kẹt thấp), mức 3 (sai lệch byte đọc lại XOR \sig{0x01}), mức 4 (\sig{WIP} kẹt bận) và mức 5 (bỏ qua lệnh \sig{WREN}).
+
+\subsection{Kết quả dạng sóng mô phỏng đọc/ghi EEPROM (\sig{tb\_eeprom\_controller})}
+
+Hình~\ref{fig:xsim_eeprom} và Hình~\ref{fig:xsim_eeprom_chk} trình bày dạng sóng \textit{Behavioral Simulation} trên Vivado 2025.2 của bộ điều khiển \sig{eeprom\_controller} ghép nối với \sig{eeprom\_model} (khoảng thời gian từ \sig{0} đến \sig{96.425\,us}). Trình tự hoạt động thể hiện trên dạng sóng gồm 6 bước:
+
+\begin{enumerate}
+  \item \textbf{Đọc thanh ghi trạng thái ban đầu:} Sau khi nhả reset, \sig{cs\_n=1}, \sig{sclk=0}. Mạch thực hiện lệnh \sig{OP\_STATUS} (\sig{RDSR 05h}), nhận về \sig{status=0x00} (\sig{WEL=0, WIP=0}).
+  \item \textbf{Ghi và đọc lại 1 byte tại \sig{0x0010}:} Mạch chạy lệnh \sig{OP\_WRITE} với dữ liệu \sig{0xA5} (tự phát \sig{WREN 06h}, kiểm tra \sig{WEL=1}, gửi \sig{WRITE 02h} kèm địa chỉ 16 bit \sig{0x0010} và byte \sig{0xA5}, chờ \sig{WIP=0} rồi tự đọc đối chiếu). Khi thực hiện lệnh \sig{OP\_READ} ngay sau đó, \sig{read\_data} trả về đúng \sig{0xa5}.
+  \item \textbf{Ghi đè trực tiếp không cần xóa sector:} Tại cùng địa chỉ \sig{0x0010}, mạch thực hiện lại \sig{OP\_WRITE} với giá trị \sig{0x5A} (có các bit đổi từ $0 \to 1$ so với \sig{0xA5}) mà không cần phát lệnh xóa trước. Lệnh \sig{OP\_READ} sau đó trả về đúng \sig{0x5a}, khẳng định đúng đặc tính ghi đè trực tiếp của EEPROM.
+  \item \textbf{Ghi và đọc trang 16 byte tại \sig{0x0100}:} Bộ điều khiển ghi liên tiếp 16 byte dữ liệu từ \sig{0xF0} đến \sig{0x0F} trong cùng một trang 64 byte (\sig{0x0100}--\sig{0x010F}). Khi đọc lại, bộ đệm nhận \sig{rx\_buf} trong Hình~\ref{fig:xsim_eeprom_chk} thu đúng toàn bộ chuỗi 16 byte tương ứng.
+  \item \textbf{Kiểm tra bảo vệ và xử lý lỗi:} Khi bật bản khóa (\sig{WRITE\_ENABLE=0}), tín hiệu \sig{lock\_err} lên mức \sig{1} (\sig{ERR\_LOCKED}) và giữ \sig{cs\_n=1}. Các yêu cầu tràn biên trang 64 byte, vượt dung lượng hoặc độ dài bằng 0 đều bị từ chối với mã lỗi tương ứng. Khi bật \sig{fault\_mode} để giả lập bỏ qua \sig{WREN}, hỏng byte đọc lại, kẹt bận \sig{WIP} và kẹt dây \sig{MISO}, bộ điều khiển đều phát hiện đúng và báo lỗi.
+  \item \textbf{Tắt chốt ghi và giữ dữ liệu sau reset:} Mạch gửi \sig{OP\_WRDI} (\sig{04h}) đưa \sig{WEL} về \sig{0}; sau khi reset lại bộ điều khiển và đọc lại địa chỉ \sig{0x0010}, giá trị \sig{0x5A} vẫn được giữ nguyên trong bộ nhớ EEPROM mô phỏng.
+\end{enumerate}
+
+\anh{xsim_tb_eeprom_controller.png}{0.95}{Dạng sóng mô phỏng \sig{tb\_eeprom\_controller} trên Vivado XSim (0--\sig{96.425\,us}): giao dịch \sig{RDSR}, ghi byte \sig{0xA5}, ghi đè trực tiếp \sig{0x5A}, ghi trang 16 byte và xử lý lỗi}{fig:xsim_eeprom}
+
+\anh{xsim_tb_eeprom_controller_checks.png}{0.95}{Chi tiết bộ đệm đọc lại \sig{rx\_buf} (16 byte từ \sig{0xF0} đến \sig{0x0F}) và cờ khóa ghi \sig{lock\_err=1} trong mô phỏng \sig{tb\_eeprom\_controller}}{fig:xsim_eeprom_chk}
+
+\section{Kết quả tổng hợp, triển khai và cảnh báo trên Vivado (NOR Flash)}
 
 \subsection{Tài nguyên sử dụng trên chip \sig{xc7a35ticsg324-1L}}
 
-Hình~\ref{fig:vivado_util} là ảnh chụp bảng \textit{Utilization (Hierarchy)} sau bước \textit{Implementation} của bản khóa trong Vivado 2025.2. Số liệu chi tiết được tổng hợp trong Bảng~\ref{tab:utilization}, kèm kết quả tổng hợp riêng (OOC) mô-đun \sig{flash\_controller} ở chế độ mở khóa (\sig{WRITE\_ENABLE=1}) để đối chiếu.
+Hình~\ref{fig:vivado_util} là ảnh chụp bảng \textit{Utilization (Hierarchy)} sau bước \textit{Implementation} của hệ thống NOR Flash bản khóa trong Vivado 2025.2. Số liệu chi tiết được tổng hợp trong Bảng~\ref{tab:utilization}, kèm kết quả tổng hợp riêng (OOC) mô-đun \sig{flash\_controller} ở chế độ mở khóa (\sig{WRITE\_ENABLE=1}) để đối chiếu.
 
 \anh{vivado_utilization.png}{0.95}{Bảng tài nguyên Utilization theo phân cấp sau bước Implementation trong Vivado 2025.2}{fig:vivado_util}
 
@@ -238,40 +273,41 @@ Hình~\ref{fig:vivado_drc} chụp báo cáo \textit{Methodology} và \textit{DRC
 
 \anh{vivado_drc.png}{0.95}{Báo cáo Methodology (12 cảnh báo) và DRC (4 cảnh báo \sig{RPBF-3}, 0 lỗi) trong Vivado 2025.2}{fig:vivado_drc}
 
-\section{Kiểm thử thực tế chế độ khóa trên kit Arty A7-35T}
+\section{Kiểm thử thực tế NOR Flash trên kit Arty A7-35T}
 
-Tệp bitstream bản khóa (\sig{WRITE\_ENABLE=0}) đã được nạp vào SRAM của FPGA qua JTAG trên kit Digilent Arty A7-35T và thu log UART ở cổng \sig{COM9} (115200 baud, 8N1). Kết quả dưới đây được trích từ các tệp log thực tế đã lưu trong dự án.
+\subsection{Kiểm thử chế độ khóa chỉ đọc (\sig{WRITE\_ENABLE=0})}
 
-Hình~\ref{fig:uart_real} là ảnh chụp báo cáo khởi động thực tế (\sig{logs/hardware/uart\_first\_program.log}). Mạch hoàn tất khởi động \sig{STARTUPE2}, đọc đúng \sig{JEDEC ID: 20 BA 18}, \sig{STATUS: 00}, \sig{FLAGS: 80}, xác nhận \sig{WRITE PROTECTION: LOCKED} và báo \sig{SYSTEM READY / RESULT: SUCCESS}.
+Tệp bitstream bản khóa (\sig{WRITE\_ENABLE=0}) đã được nạp vào SRAM của FPGA qua JTAG trên kit Digilent Arty A7-35T và thu log UART ở cổng \sig{COM9} (115200 baud, 8N1).
+
+Hình~\ref{fig:uart_real} là ảnh chụp báo cáo khởi động thực tế qua UART. Mạch hoàn tất khởi động \sig{STARTUPE2}, đọc đúng \sig{JEDEC ID: 20 BA 18}, \sig{STATUS: 00}, \sig{FLAGS: 80}, xác nhận \sig{WRITE PROTECTION: LOCKED} và báo \sig{SYSTEM READY / RESULT: SUCCESS}.
 
 \anh{uart_locked_startup.png}{0.88}{Báo cáo khởi động UART thực tế trên kit Arty A7-35T (COM9, 115200 8N1, chế độ khóa)}{fig:uart_real}
 
-Hình~\ref{fig:locked_hw_log} là bằng chứng log 30 kiểm tra phần cứng chế độ khóa (\sig{logs/hardware/locked\_tests.log}). Khi giả lập lỗi \sig{MISO} kẹt mức cao (\sig{FFFFFF}) hoặc kẹt mức thấp (\sig{000000}), cờ \sig{ready} đều hạ xuống \sig{0} và bật LED đỏ (\sig{rgb=4}); sau khi nhận diện lại, mạch quay về \sig{20BA18} và \sig{ready=1}. Dòng \sig{SAFE\_TESTS\_SECTOR\_UNCHANGED} xác nhận dữ liệu sector \sig{0xFD0000}--\sig{0xFDFFFF} không thay đổi sau các kiểm tra khóa.
+Hình~\ref{fig:locked_hw_log} ghi lại kết quả kiểm tra phần cứng chế độ khóa trên bo mạch. Khi giả lập lỗi \sig{MISO} kẹt mức cao (\sig{FFFFFF}) hoặc kẹt mức thấp (\sig{000000}), cờ \sig{ready} đều hạ xuống \sig{0} và bật LED đỏ (\sig{rgb=4}); sau khi nhận diện lại, mạch quay về \sig{20BA18} và \sig{ready=1}. Dữ liệu vùng sector \sig{0xFD0000}--\sig{0xFDFFFF} được giữ nguyên không thay đổi sau các kiểm tra khóa.
 
-\anh{locked_tests_log.png}{0.90}{Bằng chứng log 30 kiểm tra phần cứng chế độ khóa trên kit Arty A7-35T}{fig:locked_hw_log}
+\anh{locked_tests_log.png}{0.90}{Kết quả kiểm tra phần cứng chế độ khóa trên kit Arty A7-35T}{fig:locked_hw_log}
 
-\section{Tổng hợp kết quả, đối chiếu nội dung kiểm tra và hạn chế}
+\subsection{Kiểm thử chế độ mở khóa ghi/xóa (\sig{WRITE\_ENABLE=1})}
 
-\subsection{Tổng hợp kết quả và đối chiếu}
+Tệp bitstream bản mở khóa (\sig{WRITE\_ENABLE=1}) cũng đã được nạp trực tiếp lên chip \sig{xc7a35t\_0} (\sig{IDCODE: 0362D093}) trên bo mạch Digilent Arty A7-35T thực tế và quan sát qua phần mềm Hercules (\sig{COM3}, 115200 baud, 8N1).
 
-Bảng~\ref{tab:summary_all} tóm tắt kết quả các bước đã thực hiện; Bảng~\ref{tab:req_check} đối chiếu kết quả thực tế với 8 hạng mục chức năng và kiểm tra đã khái quát ở Bảng~\ref{tab:requirements} (Chương 2).
+Hình~\ref{fig:hw_unlocked_init} ghi nhận màn hình khởi động bản mở khóa: mạch nhận diện đúng \sig{JEDEC ID: 20 BA 18} (\sig{MICRON 128MBIT FAMILY}), \sig{STATUS: 00}, \sig{FLAGS: 80}, hiển thị \sig{WRITE PROTECTION: UNLOCKED}, \sig{SYSTEM READY} và thực hiện lệnh đọc lại \sig{OPERATION: JEDEC ID} thành công.
 
-\begin{table}[htbp]
-\centering
-\caption{Tóm tắt kết quả thiết kế, mô phỏng, triển khai và kiểm thử}\label{tab:summary_all}
-\begin{tabularx}{\linewidth}{|l|c|Y|}
-\hline
-\textbf{Bước thực hiện} & \textbf{Kết quả} & \textbf{Ghi chú chính} \\ \hline
-Kiểm tra gán chân XDC & Đạt & 23/23 chân khớp Master XDC; không dùng \sig{L16} làm GPIO \\ \hline
-Mô phỏng XSim (6 bench) & Đạt & Đạt cả 30 tình huống bắt buộc và các tình huống mở rộng \\ \hline
-Tổng hợp \& Triển khai & Đạt & 915 LUT, 537 FF, 0 BRAM, 0 DSP, 1 \sig{STARTUPE2} \\ \hline
-Phân tích thời gian (100\,MHz) & Đạt & WNS $+0{,}691$\,ns, WHS $+0{,}083$\,ns, WPWS $+4{,}500$\,ns \\ \hline
-Kiểm tra DRC / Methodology & Đạt & 0 Error, 0 Critical Warning \\ \hline
-Tạo bitstream & Đạt & \sig{top.bit} (2.192.128 byte) \\ \hline
-Tổng hợp OOC mở khóa & Đạt & \sig{flash\_controller}: 494 LUT, 485 registers \\ \hline
-Kiểm thử phần cứng khóa & Đạt & Đọc đúng mã \sig{20 BA 18}, SR \sig{00}, FSR \sig{80}, 30 checks PASS \\ \hline
-\end{tabularx}
-\end{table}
+\anh{hw_unlocked_init.jpg}{0.78}{Ảnh chụp thực tế khởi động bản mở khóa (\sig{WRITE PROTECTION: UNLOCKED}) qua UART trên kit Arty A7-35T}{fig:hw_unlocked_init}
+
+Hình~\ref{fig:hw_unlocked_rw} chụp trực tiếp bo mạch Arty A7-35T đang kết nối cùng cửa sổ Hercules hiển thị hai thao tác thực tế trên vùng thử nghiệm \sig{0xFD0000}: lệnh \sig{OPERATION: READ} đọc được dữ liệu \sig{DATA: 0B} (\sig{RESULT: SUCCESS}) và lệnh \sig{OPERATION: ERASE} xóa sector \sig{0xFD0000} trả về \sig{RESULT: SUCCESS}, \sig{VERIFY: PASS} (xác nhận toàn bộ 64\,KiB đã về \sig{0xFF} sau khi xóa).
+
+\anh{hw_unlocked_read_erase.jpg}{0.68}{Ảnh chụp thực tế kit Arty A7-35T và kết quả \sig{READ} (\sig{DATA: 0B}), \sig{ERASE} (\sig{VERIFY: PASS}) tại địa chỉ \sig{0xFD0000}}{fig:hw_unlocked_rw}
+
+Hình~\ref{fig:hw_unlocked_write} tiếp nối chu trình kiểm thử ngay sau khi xóa sector: lệnh \sig{OPERATION: READ} tại \sig{0xFD0000} trả về \sig{DATA: FF} (xác nhận vùng nhớ đã sạch), tiếp theo lệnh \sig{OPERATION: WRITE} ghi giá trị mới \sig{DATA: 0C} trả về \sig{RESULT: SUCCESS} và \sig{VERIFY: PASS} (tự động đọc lại khớp hoàn toàn).
+
+\anh{hw_unlocked_write.jpg}{0.68}{Ảnh chụp thực tế \sig{READ} sau xóa (\sig{DATA: FF}) và \sig{WRITE} (\sig{DATA: 0C}, \sig{VERIFY: PASS}) tại \sig{0xFD0000}}{fig:hw_unlocked_write}
+
+\section{Đối chiếu nội dung kiểm tra và hạn chế còn tồn tại}
+
+\subsection{Đối chiếu kết quả thực tế với yêu cầu thiết kế}
+
+Bảng~\ref{tab:req_check} đối chiếu kết quả đạt được với 8 hạng mục chức năng và kiểm tra đã khái quát ở Bảng~\ref{tab:requirements} (Chương 2).
 
 \begin{table}[htbp]
 \centering
@@ -286,7 +322,7 @@ Kiểm thử phần cứng khóa & Đạt & Đọc đúng mã \sig{20 BA 18}, SR
 5 & Kiểm tra điều kiện $1 \to 0$, cờ lỗi, timeout và đọc lại đối chiếu (Bảng~\ref{tab:sim_tc}) & Đạt \\ \hline
 6 & \sig{uart\_report}, \sig{uart\_tx}, Hình~\ref{fig:xsim_uart}, Hình~\ref{fig:xsim_top}, Hình~\ref{fig:uart_real} & Đạt \\ \hline
 7 & Bảng~\ref{tab:utilization}, Bảng~\ref{tab:timing}, Hình~\ref{fig:vivado_util}--\ref{fig:vivado_drc} & Đạt \\ \hline
-8 & Báo cáo khởi động UART và 30 kiểm tra khóa (Hình~\ref{fig:uart_real}, Hình~\ref{fig:locked_hw_log}) & Đạt \\ \hline
+8 & Báo cáo khởi động UART và kiểm tra khóa/mở khóa (Hình~\ref{fig:uart_real}--\ref{fig:hw_unlocked_write}) & Đạt \\ \hline
 \end{tabularx}
 \end{table}
 
@@ -295,6 +331,7 @@ Kiểm thử phần cứng khóa & Đạt & Đọc đúng mã \sig{20 BA 18}, SR
 \begin{itemize}
   \item Mỗi lần gọi ghi \sig{OP\_PROGRAM} hiện hỗ trợ tối đa \sig{MAX\_BYTES=16} byte (chưa mở rộng đủ một page 256 byte).
   \item Giao tiếp hiện chạy chế độ SPI x1 ở 1\,MHz; chưa mở rộng Dual/Quad SPI (x2/x4) và chưa đọc bảng tham số SFDP trực tiếp bằng RTL.
-  \item Các lệnh ghi trang (\sig{02h}) và xóa sector (\sig{D8h}) mới được kiểm chứng qua mô phỏng và tổng hợp OOC; phần chạy trên bo mạch dùng bản khóa chỉ đọc (\sig{WRITE\_ENABLE=0}) để giữ an toàn cho Flash cấu hình.
+  \item Trên phần cứng thật bản mở khóa (\sig{WRITE\_ENABLE=1}), đã có đầy đủ ảnh chụp xác nhận chu trình \sig{UNLOCKED} $\to$ \sig{READ 0B} $\to$ \sig{ERASE (VERIFY: PASS)} $\to$ \sig{READ FF} $\to$ \sig{WRITE 0C (VERIFY: PASS)} qua Hercules (\sig{COM3}); tuy nhiên chưa lưu tệp log text riêng cho phiên thử nghiệm này.
+  \item \textbf{Thiếu sót phần cứng EEPROM ngoài:} Phần đọc/ghi SPI EEPROM (\sig{eeprom\_controller.v}) hiện mới được kiểm chứng ở mức RTL và mô phỏng với \sig{eeprom\_model.v} trên XSim, \textbf{chưa được thử nghiệm trên chip EEPROM thật} do kit Arty A7-35T không tích hợp sẵn chip EEPROM SPI cho người dùng và chưa có module EEPROM ngoài gắn qua cổng Pmod.
   \item Chưa thêm lõi ILA để đo trực tiếp dạng sóng các chân \sig{CCLK}, \sig{CS\#}, \sig{DQ0}, \sig{DQ1} trên bo mạch.
 \end{itemize}

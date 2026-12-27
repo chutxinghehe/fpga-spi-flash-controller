@@ -79,6 +79,7 @@ $vivadoExe = 'D:\ChutXinh\vvd\2025.2\Vivado\bin\vivado.bat'
 | `LED[3:0]` | Hiển thị 4 bit thấp của dữ liệu đọc gần nhất |
 | `RGB LED` | Blue: Ready · Yellow: Busy · Green: Success · Red: Error |
 
-## Báo cáo & tài liệu
+## Video mô phỏng & tài liệu
+- **Video mô phỏng sản phẩm:** [ttcs2 - Google Drive](https://drive.google.com/drive/folders/1ehtcc_1f8MOX5LrOf1MwGkvijsPEy5QL)
 - Báo cáo PDF đầy đủ: [`latex_bao_cao_spi_flash/baocao_SPI_Flash_EEPROM__2_.pdf`](latex_bao_cao_spi_flash/baocao_SPI_Flash_EEPROM__2_.pdf)
 - Datasheet SPI Flash N25Q128A & file XDC mẫu: [`thuTapCoSo2/docs/references/`](thuTapCoSo2/docs/references/)

@@ -83,6 +83,7 @@ Một ưu điểm lớn của kiến trúc phân lớp này là tách biệt ho�
 \sig{flash\_startup.v} & Chờ ổn định nguồn sau \sig{EOS}, phát 3 chu kỳ handover và 8 chu kỳ nghỉ khi \sig{CS\#} cao. \\ \hline
 \sig{startup\_wrapper.v} & Gọi \sig{STARTUPE2} khi chạy thật; dùng mô hình hành vi khi mô phỏng (\sig{SIMULATION=1}). \\ \hline
 \sig{flash\_controller.v} & FSM chính: khởi động, kiểm tra bảo vệ, chạy lệnh đọc/ghi/xóa, poll \sig{WIP}, đọc \sig{FSR} và verify. \\ \hline
+\sig{eeprom\_controller.v} & Bộ điều khiển SPI EEPROM mở rộng (họ \sig{25LC256}/\sig{AT25256}, địa chỉ 16 bit, page 64 byte, tái sử dụng \sig{spi\_master.v}). \\ \hline
 \sig{uart\_tx.v} & Gửi từng byte nối tiếp theo chuẩn 8N1, tốc độ 115200 baud. \\ \hline
 \sig{uart\_report.v} & Chụp lại trạng thái (ID, SR, FSR, dữ liệu, mã lỗi) rồi xuất thành dòng chữ ASCII gửi qua UART. \\ \hline
 \sig{led\_controller.v} & Điều khiển 4 LED đơn và LED RGB báo trạng thái sẵn sàng, bận hoặc lỗi. \\ \hline
@@ -219,14 +220,71 @@ Ngoài ra, mặc định cả \sig{flash\_controller} lẫn \sig{top} đều đ�
 
 Mỗi khi thực hiện xong hoặc gặp lỗi, \sig{uart\_report} chụp lại toàn bộ trạng thái hiện tại (JEDEC ID, SR, FSR, dữ liệu đọc, mã lỗi) và gửi thành chuỗi ký tự ASCII qua \sig{uart\_tx} (115200 baud, 8N1). Nếu mạch đang bận thì lần nhấn nút mới sẽ bị bỏ qua.
 
+\section{Mở rộng bộ điều khiển SPI EEPROM (\sig{eeprom\_controller})}
+
+Để đáp ứng đầy đủ nội dung đề tài ``SPI đọc/ghi Flash/EEPROM ngoài'' mà không ảnh hưởng đến luồng điều khiển NOR Flash đang hoạt động ổn định, hệ thống bổ sung một mô-đun độc lập là \sig{eeprom\_controller.v} (hướng tới họ EEPROM nối tiếp \sig{25LC256}/\sig{AT25256}, dung lượng 32\,KiB, kích thước trang 64 byte). Mô-đun này \textbf{tái sử dụng trực tiếp khối \sig{spi\_master.v}} ở tầng vật lý và được cấu hình bằng các tham số: \sig{HALF\_DIV=50} (1\,MHz ở 100\,MHz), \sig{EEPROM\_SIZE=32768}, \sig{PAGE\_SIZE=64}, \sig{MAX\_BYTES=16}, \sig{WRITE\_TIMEOUT} và \sig{WRITE\_ENABLE}.
+
+\subsection{Tập thao tác, mã lỗi và kiểm tra biên trang}
+
+Giao diện điều khiển của \sig{eeprom\_controller} sử dụng tín hiệu kích hoạt \sig{request}, mã thao tác \sig{operation[2:0]}, địa chỉ 16 bit \sig{address[15:0]}, độ dài \sig{length[15:0]} và dữ liệu ghi \sig{write\_data}. Các mã thao tác và mã lỗi được tổng hợp trong Bảng~\ref{tab:eeprom_ops}.
+
+\begin{table}[htbp]
+\centering
+\caption{Mã thao tác (\sig{OP\_*}) và mã lỗi (\sig{ERR\_*}) của \sig{eeprom\_controller}}\label{tab:eeprom_ops}
+\begin{tabularx}{\linewidth}{|c|l|Y|c|l|Y|}
+\hline
+\textbf{Mã} & \textbf{Thao tác} & \textbf{Ý nghĩa} & \textbf{Mã} & \textbf{Mã lỗi} & \textbf{Nguyên nhân} \\ \hline
+1 & \sig{OP\_STATUS} & Đọc thanh ghi SR (\sig{05h}) & 0 & \sig{ERR\_NONE} & Thành công \\ \hline
+2 & \sig{OP\_READ} & Đọc $N$ byte liên tiếp & 1 & \sig{ERR\_LOCKED} & Đang khóa (\sig{WRITE\_ENABLE=0}) \\ \hline
+3 & \sig{OP\_WRITE} & Ghi 1--16 byte trực tiếp & 3 & \sig{ERR\_ADDRESS} & Sai địa chỉ hoặc độ dài bằng 0 \\ \hline
+4 & \sig{OP\_WRDI} & Tắt chốt ghi (\sig{04h}) & 4 & \sig{ERR\_BOUNDARY} & Vượt \sig{MAX\_BYTES} hoặc biên trang 64\,B \\ \hline
+-- & -- & -- & 5 & \sig{ERR\_WEL} & \sig{WEL} không bật hoặc chip đang bận \\ \hline
+-- & -- & -- & 6 & \sig{ERR\_TIMEOUT} & Quá thời gian chờ \sig{WIP=0} \\ \hline
+-- & -- & -- & 7 & \sig{ERR\_VERIFY} & Dữ liệu đọc lại không khớp \\ \hline
+\end{tabularx}
+\end{table}
+
+Trước khi thực hiện lệnh đọc hoặc ghi, mô-đun dùng phép cộng mở rộng 17 bit \sig{req\_end = address + length} để chặn địa chỉ vượt dung lượng 32\,KiB hoặc độ dài bằng 0 (\sig{ERR\_ADDRESS}). Riêng với lệnh ghi (\sig{OP\_WRITE}), mạch tính thêm \sig{page\_offset = address[5:0] + length}; nếu \sig{length > MAX\_BYTES} hoặc \sig{page\_offset > 64} (tức tràn sang trang 64 byte kế tiếp), mạch trả về ngay \sig{ERR\_BOUNDARY} mà không phát bất kỳ khung SPI nào.
+
+\subsection{Quy trình đọc/ghi và máy trạng thái nội bộ}
+
+Khác với NOR Flash, khi ghi EEPROM bằng \sig{OP\_WRITE}, bộ điều khiển không cần bước đọc trước (\sig{PRE\_READ}) hay xóa sector (\sig{D8h}), vì chip EEPROM hỗ trợ ghi đè trực tiếp cả các chuyển đổi bit $0 \to 1$. Toàn bộ luồng xử lý của \sig{OP\_WRITE} diễn ra theo chuỗi trạng thái trong Hình~\ref{fig:eeprom_fsm}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=5.5mm and 5.5mm]
+  \node[term,minimum width=23mm] (e1) {\sig{ST\_IDLE}\\kiểm tra khóa/biên};
+  \node[box,minimum width=21mm,right=of e1] (e2) {\sig{ST\_WREN}\\gửi \sig{06h}};
+  \node[box,minimum width=22mm,right=of e2] (e3) {\sig{ST\_WEL\_READ}\\đọc \sig{RDSR (05h)}};
+  \node[box,minimum width=23mm,right=of e3] (e4) {\sig{ST\_WEL\_CHECK}\\\sig{WEL=1, WIP=0}};
+  \node[amberbox,minimum width=22mm,below=8mm of e4] (e5) {\sig{ST\_WRITE}\\gửi \sig{02h} + 2\,B addr};
+  \node[box,minimum width=22mm,left=of e5] (e6) {\sig{ST\_POLL}\\chờ \sig{WIP=0}};
+  \node[tealbox,minimum width=23mm,left=of e6] (e7) {\sig{ST\_VERIFY}\\đọc lại (\sig{03h})};
+  \node[term,minimum width=23mm,left=of e7] (e8) {\sig{ST\_FINISH}\\báo \sig{done=1}};
+
+  \draw[arr] (e1) -- (e2);
+  \draw[arr] (e2) -- (e3);
+  \draw[arr] (e3) -- (e4);
+  \draw[arr] (e4) -- (e5);
+  \draw[arr] (e5) -- (e6);
+  \draw[arr] (e6) -- (e7);
+  \draw[arr] (e7) -- (e8);
+\end{tikzpicture}
+\caption{Chuỗi trạng thái thực hiện thao tác ghi và đọc lại xác nhận trong \sig{eeprom\_controller}}\label{fig:eeprom_fsm}
+\end{figure}
+
+Bên dưới các trạng thái nghiệp vụ, \sig{eeprom\_controller} tích hợp một bộ điều phối khung giao dịch địa chỉ 16 bit gồm 5 trạng thái (\sig{ST\_TX\_SETUP}, \sig{ST\_TX\_LAUNCH}, \sig{ST\_TX\_WAIT}, \sig{ST\_TX\_HOLD}, \sig{ST\_TX\_GAP}). So với \sig{spi\_transaction} của NOR Flash, phần header khi có địa chỉ chỉ gồm 3 byte (\sig{opcode}, \sig{addr[15:8]}, \sig{addr[7:0]}) thay vì 4 byte. Với lệnh \sig{OP\_READ}, sau khi gửi 3 byte header, các byte nhận về tiếp theo được xuất kèm \sig{read\_valid=1} và chỉ số \sig{read\_index}; với bước \sig{ST\_VERIFY}, từng byte đọc lại được so sánh trực tiếp với \sig{data\_buf}, nếu sai lệch sẽ bật cờ \sig{mismatch} và trả về \sig{ERR\_VERIFY}.
+
+\noindent\textit{Lưu ý về phạm vi phần cứng:} Do cả hai phiên bản bo mạch Digilent Arty A7-35T và A7-100T đều không tích hợp sẵn chip EEPROM SPI cho người dùng và hiện thiếu module EEPROM gắn ngoài qua Pmod, mô-đun \sig{eeprom\_controller.v} được kiểm chứng hoàn chỉnh ở mức RTL và mô phỏng với mô hình độc lập \sig{eeprom\_model.v}; chưa được tích hợp vào \sig{top.v} hay nạp kiểm thử trên phần cứng thật.
+
 \section{Cách kiểm tra thiết kế}
 
 Để chắc chắn mạch hoạt động đúng cả khi chạy bình thường lẫn khi gặp sự cố, quá trình kiểm tra được chia thành ba bước nối tiếp nhau từ mức mô phỏng cho đến chạy trên phần cứng thật:
 
 \begin{enumerate}
-  \item \textbf{Mô phỏng trên máy tính bằng Vivado/XSim:} Một mô hình bộ nhớ Flash giả lập (\sig{flash\_model.v}) được viết riêng biệt để đóng vai chip Flash bên ngoài. Mô hình này có độ trễ ngõ ra \sig{MISO} 7\,ns, cờ báo bận, chốt cho phép ghi, quy tắc ghi chỉ đổi bit từ 1 xuống 0, xóa vùng 64\,KiB và giữ nguyên dữ liệu khi bộ điều khiển bị reset. Sáu testbench tự kiểm tra tự động đối chiếu kết quả thực tế với giá trị mong đợi qua các nhóm tình huống ở Bảng~\ref{tab:test_plan}; trong đó \sig{tb\_jtag\_scan} kiểm tra mô-đun giao tiếp gỡ lỗi JTAG phụ trợ (\sig{DEBUG\_JTAG=1}), tách biệt với bản SPI chỉ đọc mặc định.
-  \item \textbf{Tổng hợp và triển khai trên Vivado:} Sau khi mô phỏng đạt toàn bộ, thiết kế được đưa qua các bước tổng hợp, bố trí linh kiện và nối dây để xem lượng tài nguyên FPGA tiêu thụ, kiểm tra mạch có đáp ứng xung nhịp 100\,MHz không, rà soát các cảnh báo thiết kế và đối chiếu lại toàn bộ 23 chân tín hiệu với sơ đồ chân chính thức của bo mạch Arty A7-35T.
-  \item \textbf{Kiểm thử thực tế trên kit Arty A7-35T:} Phiên bản khóa ghi/xóa (\sig{WRITE\_ENABLE=0}) được nạp vào bộ nhớ cấu hình tạm thời (SRAM) của FPGA thông qua cáp JTAG, sau đó thu các dòng thông báo gửi lên máy tính qua cổng UART để xác nhận mạch đọc đúng mã định danh, thanh ghi trạng thái và xử lý an toàn khi giả lập lỗi đường dữ liệu nhận về. Các lệnh ghi/xóa không được chạy trên phần cứng thật nhằm bảo toàn dữ liệu cấu hình trong Flash.
+  \item \textbf{Mô phỏng trên máy tính bằng Vivado/XSim:} Mô hình bộ nhớ Flash giả lập (\sig{flash\_model.v}) được viết riêng biệt với độ trễ ngõ ra \sig{MISO} 7\,ns, cờ báo bận, chốt cho phép ghi, quy tắc ghi chỉ đổi bit từ 1 xuống 0, xóa vùng 64\,KiB và giữ nguyên dữ liệu khi bộ điều khiển bị reset. Song song đó, mô hình EEPROM giả lập (\sig{eeprom\_model.v}) mô phỏng chip 32\,KiB (trang 64 byte, ghi đè trực tiếp không cần xóa sector, kèm các chế độ chèn lỗi đường truyền). Các testbench lần lượt kiểm tra từng khối độc lập rồi ghép nối toàn hệ thống theo Bảng~\ref{tab:test_plan}.
+  \item \textbf{Tổng hợp và triển khai trên Vivado:} Sau khi mô phỏng đạt, thiết kế được đưa qua các bước tổng hợp, bố trí linh kiện và nối dây để xem lượng tài nguyên FPGA tiêu thụ, kiểm tra mạch có đáp ứng xung nhịp 100\,MHz không, rà soát các cảnh báo thiết kế và đối chiếu lại toàn bộ 23 chân tín hiệu với sơ đồ chân chính thức của bo mạch Arty A7-35T.
+  \item \textbf{Kiểm thử thực tế trên kit Arty A7-35T:} Phiên bản khóa ghi/xóa (\sig{WRITE\_ENABLE=0}) được nạp vào bộ nhớ cấu hình tạm thời (SRAM) của FPGA thông qua cáp JTAG, sau đó thu các dòng thông báo gửi lên máy tính qua cổng UART để xác nhận mạch đọc đúng mã định danh, thanh ghi trạng thái và xử lý an toàn khi giả lập lỗi đường dữ liệu nhận về. Bản mở khóa (\sig{WRITE\_ENABLE=1}) cũng được kiểm thử trên vùng sector thử nghiệm \sig{0xFD0000}.
 \end{enumerate}
 
 \begin{table}[htbp]
